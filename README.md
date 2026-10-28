@@ -27,44 +27,78 @@
 
 ## ติดตั้งบนเซิร์ฟเวอร์ของหน่วยงาน
 
-ระบบเป็น Node.js ไฟล์เดียว ไม่ต้องติดตั้งแพ็กเกจเพิ่ม ใช้ฐานข้อมูล SQLite ที่เก็บเป็นไฟล์เดียวในโฟลเดอร์ `data/`
+ระบบเป็น Node.js 22 ใช้ฐานข้อมูลได้ 2 แบบ เลือกด้วยตัวแปร `DB_CLIENT`
 
-### วิธีที่ 1: Docker (แนะนำ)
+| แบบ | ใช้เมื่อ | ไฟล์ docker compose |
+|---|---|---|
+| **MySQL / MariaDB กลาง** (`DB_CLIENT=mysql`) | ใช้งานจริงตามนโยบายฐานข้อมูลกลางของ สสจ. | `docker-compose.yml` |
+| MariaDB ทดลองในเครื่องเดียว | ทดลองระบบก่อนต่อฐานข้อมูลกลาง | `docker-compose.mysql-test.yml` |
+| SQLite ไฟล์เดียว (`DB_CLIENT=sqlite`) | ทดสอบหรือหน่วยงานที่ไม่มีฐานข้อมูลกลาง | `docker-compose.sqlite.yml` |
 
-ต้องมี Docker และ Docker Compose บนเซิร์ฟเวอร์
+### ใช้ฐานข้อมูลกลาง MySQL / MariaDB (แนะนำสำหรับ สสจ.)
+
+รองรับ MySQL 5.7 ขึ้นไป หรือ MariaDB 10.3 ขึ้นไป ใช้ชุดอักขระ utf8mb4
+
+**ขั้นที่ 1: ผู้ดูแลฐานข้อมูลเตรียมฐานข้อมูล**
+
+เปิดไฟล์ `server/schema.mysql.sql` แก้รหัสผ่านและ host ของผู้ใช้ `plk_kpi` ให้ตรงนโยบาย แล้วรันบน MySQL กลาง
 
 ```bash
-# 1) แก้รหัสผ่านผู้ดูแลระบบในไฟล์ docker-compose.yml (ADMIN_PASSWORD)
-# 2) สร้างและเริ่มระบบ
+mysql -u root -p < server/schema.mysql.sql
+```
+
+ไฟล์นี้สร้างฐานข้อมูล `plk_kpi`, 4 ตาราง (`kpi_docs`, `kpi_accounts`, `kpi_sessions`, `kpi_audit`) และผู้ใช้ `plk_kpi` ที่มีสิทธิ์เฉพาะฐานข้อมูลนี้ ถ้าไม่ต้องการให้ระบบมีสิทธิ์ CREATE ให้ตัดสิทธิ์ CREATE, INDEX ออกหลังสร้างตารางแล้ว และตั้ง `DB_SKIP_SCHEMA=1`
+
+ตรวจว่าเซิร์ฟเวอร์ Docker เชื่อมถึง MySQL ได้ (ไฟร์วอลล์พอร์ต 3306 ต้องเปิดจาก IP ของเซิร์ฟเวอร์ Docker):
+
+```bash
+mysql -h <IP ของ MySQL> -u plk_kpi -p plk_kpi -e "SELECT 1"
+```
+
+**ขั้นที่ 2: ตั้งค่าและเริ่มระบบ**
+
+แก้ `docker-compose.yml`: `DB_HOST`, `DB_PASSWORD`, `ADMIN_PASSWORD` แล้วรัน
+
+```bash
 docker compose up -d --build
-# 3) เปิด http://<ที่อยู่เซิร์ฟเวอร์>:8080 แล้วเข้าสู่ระบบด้วย admin / รหัสที่ตั้งไว้
+docker compose logs -f
 ```
 
-ดูบันทึกการทำงาน: `docker compose logs -f` · หยุดระบบ: `docker compose down` · ข้อมูลอยู่ที่ `./data/plk-kpi.db`
+ใน log ต้องเห็น `database: mysql plk_kpi@<host>:3306/plk_kpi` ถ้าเชื่อมไม่ได้ ระบบจะลองใหม่ 10 ครั้งแล้วแจ้งสาเหตุ เช่น `Access denied` (รหัสผ่าน/สิทธิ์ host ผิด) หรือ `ECONNREFUSED` (ไฟร์วอลล์/IP ผิด)
 
-### วิธีที่ 2: Node.js โดยตรง
+ถ้า MySQL อยู่บนเครื่องเดียวกับ Docker ให้ใช้ `DB_HOST: host.docker.internal` และเปิดบรรทัด `extra_hosts` ในไฟล์ และผู้ใช้ `plk_kpi` ต้องอนุญาต host ของ Docker (เช่น `'plk_kpi'@'172.%'`)
 
-ต้องมี Node.js 22.13 ขึ้นไป (Windows ใช้ตัวติดตั้งจาก nodejs.org ได้)
+### ใช้ SQLite (ไม่มีฐานข้อมูลกลาง)
 
 ```bash
-# Linux / macOS
-ADMIN_PASSWORD='ตั้งรหัสผ่านที่ปลอดภัย' npm start
-
-# Windows (PowerShell)
-$env:ADMIN_PASSWORD='ตั้งรหัสผ่านที่ปลอดภัย'; npm start
+docker compose -f docker-compose.sqlite.yml up -d --build
 ```
 
-ถ้าไม่ได้ตั้ง `ADMIN_PASSWORD` ตอนเริ่มครั้งแรก ระบบจะสุ่มรหัสผ่านแล้วแสดงในหน้าจอ (log) ให้เปลี่ยนรหัสหลังเข้าสู่ระบบ
+ข้อมูลอยู่ที่ `./data/plk-kpi.db` ไฟล์เดียว
 
-ให้ทำงานตลอดเวลาบน Linux ใช้ systemd หรือ pm2 ได้ เช่น `pm2 start server/server.js --name plk-kpi --node-args="--disable-warning=ExperimentalWarning"`
+### ไม่ใช้ Docker
+
+ต้องมี Node.js 22.13 ขึ้นไป รัน `npm ci --omit=dev` ครั้งแรก แล้ว
+
+```bash
+DB_CLIENT=mysql DB_HOST=10.0.0.10 DB_USER=plk_kpi DB_PASSWORD='...' DB_NAME=plk_kpi ADMIN_PASSWORD='...' npm start
+```
+
+ให้ทำงานตลอดเวลาด้วย systemd หรือ pm2
 
 ### ค่าตั้งค่า (environment variables)
 
 | ตัวแปร | ค่าเริ่มต้น | ความหมาย |
 |---|---|---|
 | `PORT` | 8080 | พอร์ตของเว็บ |
-| `DATA_DIR` | `./data` | โฟลเดอร์เก็บฐานข้อมูล ต้องสำรองโฟลเดอร์นี้ |
-| `ADMIN_USERNAME` | admin | ชื่อผู้ดูแลระบบคนแรก (สร้างตอนเริ่มครั้งแรกเท่านั้น) |
+| `DB_CLIENT` | sqlite | `mysql` = ใช้ MySQL/MariaDB · `sqlite` = ไฟล์ในเครื่อง |
+| `DB_HOST` / `DB_PORT` | 127.0.0.1 / 3306 | ที่อยู่ MySQL |
+| `DB_NAME` / `DB_USER` / `DB_PASSWORD` | plk_kpi / plk_kpi / – | ฐานข้อมูลและผู้ใช้ |
+| `DB_SSL` | 0 | 1 = เชื่อม MySQL แบบเข้ารหัส (`DB_SSL_VERIFY=0` ถ้าใช้ใบรับรองที่ออกเอง) |
+| `DB_POOL` | 10 | จำนวนการเชื่อมต่อสูงสุด |
+| `DB_SKIP_SCHEMA` | 0 | 1 = ไม่สร้างตารางเอง (เมื่อ DBA สร้างให้แล้ว) |
+| `DATA_DIR` | `./data` | ที่เก็บไฟล์ SQLite (เฉพาะ SQLite) |
+| `ADMIN_USERNAME` | admin | ผู้ดูแลระบบคนแรก (สร้างเมื่อยังไม่มีผู้ดูแลระบบ) |
 | `ADMIN_PASSWORD` | สุ่ม | รหัสผ่านผู้ดูแลระบบคนแรก |
 | `PUBLIC_READ` | 1 | 1 = ดูแดชบอร์ดได้โดยไม่ล็อกอิน · 0 = ต้องล็อกอินก่อน |
 | `ALLOW_REGISTER` | 1 | 1 = เจ้าหน้าที่สมัครบัญชีเองได้ · 0 = ผู้ดูแลต้องสร้างให้ |
@@ -93,13 +127,20 @@ server {
 
 ### การสำรองข้อมูล
 
-- ทางหน้าเว็บ: ผู้ดูแลระบบ → ประวัติและสำรองข้อมูล → ดาวน์โหลดไฟล์สำรอง (.json) และกู้คืนจากไฟล์ได้
-- ทางเซิร์ฟเวอร์: คัดลอกโฟลเดอร์ `data/` เป็นประจำ (ควรหยุดระบบก่อนคัดลอก หรือใช้ `sqlite3 data/plk-kpi.db ".backup backup.db"`)
+- **MySQL:** ใช้ระบบสำรองของฐานข้อมูลกลางตามปกติ หรือ `mysqldump --single-transaction plk_kpi > plk_kpi-$(date +%F).sql`
+- **SQLite:** สำรองโฟลเดอร์ `data/`
+- **ทุกแบบ:** หน้าเว็บ ผู้ดูแลระบบ → ประวัติและสำรองข้อมูล → ดาวน์โหลดไฟล์สำรอง (.json) ไฟล์นี้กู้คืนข้ามฐานข้อมูลได้ เช่น จาก SQLite ไป MySQL
 - ไฟล์สำรองมีข้อมูลบัญชีผู้ใช้ (รหัสผ่านเข้ารหัสแบบ scrypt) ควรเก็บในที่ปลอดภัย
+
+### ย้ายจาก SQLite ไป MySQL
+
+1. ในระบบเดิม: ผู้ดูแลระบบ → ประวัติและสำรองข้อมูล → ดาวน์โหลดไฟล์สำรอง
+2. เริ่มระบบใหม่ด้วย MySQL แล้วเข้าสู่ระบบด้วย admin
+3. ผู้ดูแลระบบ → ประวัติและสำรองข้อมูล → กู้คืนจากไฟล์สำรอง (ตัวชี้วัด ผลงาน และบัญชีผู้ใช้ย้ายมาครบ)
 
 ### อัปเดตเวอร์ชัน
 
-แทนที่ไฟล์ในโฟลเดอร์ `public/` และ `server/` ด้วยเวอร์ชันใหม่ แล้วเริ่มระบบใหม่ (`docker compose up -d --build`) ข้อมูลใน `data/` ไม่ถูกแตะต้อง
+แทนที่ไฟล์ในโฟลเดอร์ `public/` และ `server/` (และ `package.json`, `package-lock.json`) ด้วยเวอร์ชันใหม่ แล้วรัน `docker compose up -d --build` ข้อมูลในฐานข้อมูลไม่ถูกแตะต้อง
 
 ## การใช้งานครั้งแรก
 
@@ -118,7 +159,9 @@ public/            หน้าเว็บ (ใช้ทั้งเซิร�
   rules.js         กติกาสิทธิ์การอ่าน/เขียน ใช้ร่วมกันระหว่างเซิร์ฟเวอร์และโหมดทดลอง
   seed.json        ตัวชี้วัด 34 รายการและค่าตั้งต้น ใช้ตอนเริ่มระบบครั้งแรก
   vendor/          ไลบรารีส่งออกไฟล์ (html2canvas, jsPDF, SheetJS, docx) ทำงานได้โดยไม่ต้องต่ออินเทอร์เน็ต
-server/server.js   เซิร์ฟเวอร์ (Node.js 22+, SQLite ในตัว)
+server/server.js   เซิร์ฟเวอร์ (Node.js 22+)
+server/db.js       ชั้นฐานข้อมูล: SQLite หรือ MySQL/MariaDB
+server/schema.mysql.sql  สคริปต์สร้างฐานข้อมูล ตาราง และผู้ใช้สำหรับ DBA
 docs/              เวอร์ชันทดลองสำหรับ GitHub Pages (สร้างใหม่ด้วย npm run build:demo)
 ```
 
@@ -134,7 +177,7 @@ git remote add origin https://github.com/<ชื่อบัญชี>/<ชื�
 git push -u origin main
 ```
 
-หรืออัปโหลดผ่านหน้าเว็บ GitHub: สร้าง repository → Add file → Upload files → ลากไฟล์ทั้งหมดในโฟลเดอร์นี้ไปวาง (ยกเว้นโฟลเดอร์ `data/`)
+หรืออัปโหลดผ่านหน้าเว็บ GitHub: สร้าง repository → Add file → Upload files → ลากไฟล์ทั้งหมดในโฟลเดอร์นี้ไปวาง (ยกเว้นโฟลเดอร์ `data/`, `node_modules/` และ `mysql-test-data/`)
 
 ## ข้อจำกัดที่ทราบ
 

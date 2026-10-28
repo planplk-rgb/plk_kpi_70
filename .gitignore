@@ -1,4 +1,5 @@
 data/
+mysql-test-data/
 *.db
 *.db-wal
 *.db-shm

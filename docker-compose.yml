@@ -1,3 +1,6 @@
+# PLK KPI — ใช้ฐานข้อมูลกลาง MySQL/MariaDB ของ สสจ.
+# 1) ให้ผู้ดูแลฐานข้อมูลรัน server/schema.mysql.sql (สร้างฐานข้อมูล ตาราง และผู้ใช้ plk_kpi)
+# 2) แก้ค่า DB_* และ ADMIN_PASSWORD ด้านล่าง แล้วรัน: docker compose up -d --build
 services:
   plk-kpi:
     build: .
@@ -6,11 +9,19 @@ services:
     ports:
       - "8080:8080"
     environment:
+      DB_CLIENT: mysql
+      DB_HOST: "10.0.0.10"            # IP หรือชื่อเครื่องของ MySQL กลาง
+      DB_PORT: "3306"
+      DB_NAME: plk_kpi
+      DB_USER: plk_kpi
+      DB_PASSWORD: "รหัสผ่านฐานข้อมูล"
+      DB_SSL: "0"                     # 1 = เชื่อมต่อแบบเข้ารหัส (ถ้า MySQL กลางบังคับ SSL)
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: "เปลี่ยนรหัสนี้ก่อนใช้งาน"   # ใช้ตอนเริ่มระบบครั้งแรกเท่านั้น
-      PUBLIC_READ: "1"        # 1 = ดูแดชบอร์ดได้โดยไม่ต้องล็อกอิน
-      ALLOW_REGISTER: "1"     # 1 = เจ้าหน้าที่สมัครบัญชีเองได้ (ผู้ดูแลยังต้องอนุมัติสิทธิ์)
-      COOKIE_SECURE: "0"      # ตั้งเป็น 1 เมื่อเปิดใช้ผ่าน HTTPS
-      TRUST_PROXY: "0"        # ตั้งเป็น 1 เมื่ออยู่หลัง nginx/Apache
-    volumes:
-      - ./data:/data
+      PUBLIC_READ: "1"                # 1 = ดูแดชบอร์ดได้โดยไม่ต้องล็อกอิน
+      ALLOW_REGISTER: "1"             # 1 = เจ้าหน้าที่สมัครบัญชีเองได้ (ผู้ดูแลยังต้องอนุมัติสิทธิ์)
+      COOKIE_SECURE: "0"              # ตั้งเป็น 1 เมื่อเปิดใช้ผ่าน HTTPS
+      TRUST_PROXY: "0"                # ตั้งเป็น 1 เมื่ออยู่หลัง nginx/Apache
+    # ถ้า MySQL อยู่บนเครื่องเดียวกับ Docker ให้ใช้ DB_HOST: host.docker.internal และเปิดบรรทัดด้านล่าง
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"

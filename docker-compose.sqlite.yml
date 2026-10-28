@@ -1,0 +1,17 @@
+# PLK KPI — แบบไม่ใช้ฐานข้อมูลกลาง (SQLite ไฟล์เดียวใน ./data) เหมาะสำหรับทดสอบ
+# รัน: docker compose -f docker-compose.sqlite.yml up -d --build
+services:
+  plk-kpi:
+    build: .
+    container_name: plk-kpi
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DB_CLIENT: sqlite
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: "เปลี่ยนรหัสนี้ก่อนใช้งาน"
+      PUBLIC_READ: "1"
+      ALLOW_REGISTER: "1"
+    volumes:
+      - ./data:/data
