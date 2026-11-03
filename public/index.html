@@ -89,12 +89,32 @@ textarea{width:100%;resize:vertical}
 .counts{display:flex;gap:10px;font-size:12.5px;color:var(--muted);flex-wrap:wrap}
 .counts b{color:var(--fg)}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:20px}
-.dist{display:flex;flex-direction:column;gap:6px}
-.drow{display:grid;grid-template-columns:110px minmax(0,1fr) 92px;gap:10px;align-items:center;border:0;background:transparent;padding:4px 6px;border-radius:8px;cursor:pointer;text-align:left}
-.drow:hover,.drow[aria-pressed="true"]{background:var(--surface-2)}
-.drow .nm{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.drow .pc{font-size:13.5px;text-align:right;color:var(--muted)}
-.drow .pc b{color:var(--fg);font-size:15px}
+.two.even{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* district ranking: one bar per district, sorted, with the province value as a reference line */
+.rk{--rkc:110px minmax(0,1fr) 96px;position:relative;display:flex;flex-direction:column;gap:2px}
+.rk-row{display:grid;grid-template-columns:var(--rkc);gap:10px;align-items:center;border:0;background:transparent;padding:5px 6px;border-radius:8px;cursor:pointer;text-align:left;width:100%}
+.rk-row:hover,.rk-row[aria-pressed="true"]{background:var(--surface-2)}
+.rk-row .nm{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rk-row .pc{font-size:13.5px;text-align:right;color:var(--muted)}
+.rk-row .pc b{color:var(--fg);font-size:15px}
+.rk-row .pc small{font-size:inherit}
+.rk-track{position:relative;height:16px}
+.rk-bar{display:block;height:100%;min-width:2px;background:var(--accent);border-radius:0 4px 4px 0}
+.rk-row.dim .rk-bar{opacity:.45}
+.rk-ref{position:absolute;inset:0;display:grid;grid-template-columns:var(--rkc);gap:10px;padding:0 6px;pointer-events:none}
+.rk-ref span{position:relative}
+.rk-ref i,.rk-key i{position:absolute;top:0;bottom:0;border-left:2px solid var(--fg);opacity:.55}
+.rk-key{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:0 0 6px}
+.rk-key i{position:relative;display:inline-block;height:14px}
+.rk-key b{color:var(--fg)}
+.fchip:disabled{cursor:default}
+.cmpt th,.cmpt td{border-bottom:1px solid var(--line);padding:7px 8px;font-size:14px;text-align:right}
+.cmpt th:first-child,.cmpt td:first-child{text-align:left}
+.cmpt th{font-size:12.5px;color:var(--muted);font-weight:600;white-space:nowrap}
+.cmpt tr.cur td{background:var(--surface-2)}
+.cmpt tr.prov td{border-top:2px solid var(--line)}
+.tip{position:fixed;z-index:70;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:6px 10px;font-size:13px;line-height:1.45;pointer-events:none;max-width:280px}
+.tip b{display:block;font-size:15px}
 .scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 table{border-collapse:collapse;width:100%}
 .mx th,.mx td{border-bottom:1px solid var(--line);padding:0;font-size:13px}
@@ -171,9 +191,9 @@ legend{font-size:13px;color:var(--muted);font-weight:600;padding:0 4px}
 .tchip.src{border-color:var(--accent);color:var(--accent)}
 .tchip{display:inline-block;font-size:11.5px;padding:0 7px;border-radius:999px;border:1px solid var(--line);color:var(--muted);line-height:1.6;white-space:nowrap}
 .exdot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--c);margin-right:6px;vertical-align:middle}
-@media (max-width:1100px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.exgrid{grid-template-columns:repeat(3,minmax(0,1fr))}.two{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:1100px){.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}.exgrid{grid-template-columns:repeat(3,minmax(0,1fr))}.two,.two.even{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:760px){.entry{grid-template-columns:minmax(0,1fr)}.mine{max-height:none}.form{grid-template-columns:minmax(0,1fr)}.exgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.dl{grid-template-columns:minmax(0,1fr)}.dl dt{margin-top:6px}}
-@media (max-width:480px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tabs{margin-left:0;width:100%}.drow{grid-template-columns:90px minmax(0,1fr) 80px}}
+@media (max-width:480px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.tabs{margin-left:0;width:100%}.rk{--rkc:90px minmax(0,1fr) 64px}.rk-row .pc small{display:block;line-height:1.2}}
 @media (prefers-reduced-motion:no-preference){.stack i{transition:width .4s ease}}
 </style>
 
@@ -228,7 +248,7 @@ const DEFAULT_SETTINGS={year:2570,periods:[{id:"r1",name:"รอบ 3 เดื�
 
 /* ================= STATE ================= */
 const S={db:null,user:null,myId:null,isAdmin:false,me:null,role:null,perms:[],pendingCount:0,canWrite:null,kpis:[],byId:{},kidsOf:{},results:{},hdc:{},member:null,myReq:null,members:{},requests:{},aff:"all",entryAff:"moph",settings:DEFAULT_SETTINGS,
-  period:null,area:"P",view:"dashboard",demoOn:false,demoTouched:false,demo:null,loadedK:false,loadedR:false,
+  period:null,area:"P",cmp:[],view:"dashboard",demoOn:false,demoTouched:false,demo:null,loadedK:false,loadedR:false,
   exF:"all",typeF:"all",stF:"all",q:"",open:new Set(),adminTab:"kpis",entrySel:null,entryMineOnly:true,entryDirty:false,dbError:null};
 
 /* ================= HELPERS ================= */
@@ -448,21 +468,20 @@ function renderDashboard(){const app=$("#app");
     return `<button class="ex" style="--c:${e.c}" data-ex="${e.id}" aria-pressed="${S.exF===e.id}"><div class="n">${esc(e.name)}</div><div class="p num">${t.rate==null?"—":fmtN(t.rate,1)+"%"} <small>ผ่าน ${t.passAll}/${t.evaluated}</small></div>
       <div class="stack"><i class="pass" style="width:${w(t.pass)}%"></i><i class="watch" style="width:${w(t.watch)}%"></i><i class="near" style="width:${w(t.near)}%"></i><i class="fail" style="width:${w(t.fail)}%"></i></div>
       <div class="counts"><span>ทั้งหมด <b class="num">${t.total}</b></span><span>ผ่าน <b class="num">${t.passAll}</b></span><span>ไม่ผ่าน <b class="num">${t.near+t.fail}</b></span><span>รอ <b class="num">${t.pending}</b></span></div></button>`}).join("")}</div></section>`;
-  // districts
-  const drows=DISTRICTS.map(d=>{const t=tally(countedItems(d.id),d.id);return {d,t}});
-  h+=`<section class="two"><div class="panel"><h2>ร้อยละความสำเร็จรายอำเภอ<small>เฉพาะตัวชี้วัดที่วัดในอำเภอนั้น</small></h2><div class="dist">
-    ${drows.map(({d,t})=>{const w=x=>t.total?(x/t.total*100):0;return `<button class="drow" data-area="${d.id}" aria-pressed="${S.area===d.id}"><span class="nm">${esc(d.name)}</span>
-      <span class="stack" style="margin:0"><i class="pass" style="width:${w(t.pass)}%"></i><i class="watch" style="width:${w(t.watch)}%"></i><i class="near" style="width:${w(t.near)}%"></i><i class="fail" style="width:${w(t.fail)}%"></i></span>
-      <span class="pc num"><b>${t.rate==null?"—":fmtN(t.rate,1)+"%"}</b> ${t.passAll}/${t.evaluated}</span></button>`}).join("")}
-    </div><p class="note" style="margin:10px 0 0">ร้อยละ = ผ่าน ÷ ตัวชี้วัดที่ประเมินแล้วของอำเภอนั้น · อำเภอเมืองพิษณุโลกเป็นศูนย์รับส่งต่อ ตัวชี้วัดด้านอัตราตายควรตีความร่วมกับ case-mix</p>
-    <div class="legend" style="margin-top:10px">${["pass","watch","near","fail","pending"].map(s=>chip(s)).join("")}</div></div>`;
-  // matrix
+  // districts: ranking chart + comparison table (the districts shown follow the area and the comparison chips)
+  const PT=area==="P"?T:tally(countedItems("P"),"P");const rk=ranked(cmpIds());
+  h+=`<section class="two even"><div class="panel"><h2>ร้อยละความสำเร็จรายอำเภอ<small>เรียงจากมากไปน้อย · เฉพาะตัวชี้วัดที่วัดในอำเภอนั้น</small></h2>${cmpBar()}
+    ${PT.rate!=null?`<div class="rk-key"><i></i>ภาพรวมจังหวัด <b class="num">${fmtN(PT.rate,1)}%</b></div>`:""}${rankChart(rk,PT)}
+    <p class="note" style="margin:10px 0 0">ร้อยละ = ผ่าน ÷ ตัวชี้วัดที่ประเมินแล้วของอำเภอนั้น · กดแถวเพื่อดูทั้งหน้าเป็นของอำเภอนั้น · อำเภอเมืองพิษณุโลกเป็นศูนย์รับส่งต่อ ตัวชี้วัดด้านอัตราตายควรตีความร่วมกับ case-mix</p></div>
+    <div class="panel"><h2>ตารางเปรียบเทียบ<small>${esc(periodName())}</small></h2><div class="scroll">${cmpTable(rk,PT)}</div></div></section>`;
+  // matrix: every area on the provincial view, otherwise the province and the selected district
   const mx=[];for(const k of topItems()){if(S.exF!=="all"&&k.exc!==S.exF)continue;if(!matchType(k))continue;mx.push([k,0]);for(const c of kidsOf(k))if(matchType(c))mx.push([c,1])}
-  h+=`<div class="panel"><h2>สถานะรายตัวชี้วัด × พื้นที่<small>${esc(periodName())}</small></h2><div class="scroll" style="max-height:560px"><table class="mx"><thead><tr><th class="name">ตัวชี้วัด</th>${AREAS.map(a=>`<th>${a.id==="P"?"จังหวัด":esc(a.name.replace("พิษณุโลก",""))}</th>`).join("")}</tr></thead><tbody>
-    ${mx.map(([k,lv])=>`<tr><td class="name" title="${esc(k.name)}" style="${lv?"padding-left:22px":""}"><span class="code">${esc(k.code)}</span>${esc(k.name)}</td>${AREAS.map(a=>{const ev=evalItem(k,a.id);if(ev.status==="na")return `<td class="c"><span class="cell s-na">·</span></td>`;
+  const va=viewAreas();
+  h+=`<section class="panel"><h2>สถานะรายตัวชี้วัด × พื้นที่<small>${esc(periodName())}${area==="P"?"":" · "+esc(areaName(area))+" เทียบภาพรวมจังหวัด"}</small></h2><div class="scroll" style="max-height:560px"><table class="mx"><thead><tr><th class="name">ตัวชี้วัด</th>${va.map(a=>`<th>${a.id==="P"?"จังหวัด":esc(a.name.replace("พิษณุโลก",""))}</th>`).join("")}</tr></thead><tbody>
+    ${mx.map(([k,lv])=>`<tr><td class="name" title="${esc(k.name)}" style="${lv?"padding-left:22px":""}"><span class="code">${esc(k.code)}</span>${esc(k.name)}</td>${va.map(a=>{const ev=evalItem(k,a.id);if(ev.status==="na")return `<td class="c"><span class="cell s-na">·</span></td>`;
       const lbl=ev.status==="forced"&&ev.value==null?"ผ่าน*":ev.value!=null?shortValue(k,ev.value)+(ev.status==="forced"?"*":""):(ev.derived&&ev.summary?ev.summary.replace("ผ่าน ",""):(isPend(ev.status)?"รอ":ST[ev.status].t));
       return `<td class="c"><button class="cell s-${ST[ev.status].c}" data-open="${esc(k.id)}" title="${esc(areaName(a.id))}: ${esc(ST[ev.status].t)}${(()=>{const g=gapInfo(k,ev);return g?" · "+esc(g.text):""})()}">${esc(lbl)}</button></td>`}).join("")}</tr>`).join("")}
-    </tbody></table></div></div></section>`;
+    </tbody></table></div><div class="legend" style="margin-top:10px">${["pass","watch","near","fail","pending"].map(s=>chip(s)).join("")}</div></section>`;
   // list
   h+=`<section class="panel"><h2>รายการตัวชี้วัด<small>${esc(areaName(area))} · ${esc(periodName())}</small></h2>
     <div class="filters"><button class="fchip" data-exf="all" aria-pressed="${S.exF==="all"}">ทุก Excellence</button>${EXC.map(e=>`<button class="fchip" data-exf="${e.id}" aria-pressed="${S.exF===e.id}"><span class="exdot" style="--c:${e.c}"></span>${esc(e.name.replace(" Excellence",""))}</button>`).join("")}
@@ -479,9 +498,32 @@ function renderDashboard(){const app=$("#app");
   app.querySelectorAll("[data-exf]").forEach(b=>b.onclick=()=>{S.exF=b.dataset.exf;render()});
   app.querySelectorAll("[data-stf]").forEach(b=>b.onclick=()=>{S.stF=b.dataset.stf;render()});
   app.querySelectorAll("[data-area]").forEach(b=>b.onclick=()=>{S.area=S.area===b.dataset.area?"P":b.dataset.area;render()});
+  app.querySelectorAll("[data-cmp]").forEach(b=>b.onclick=()=>{const d=b.dataset.cmp;S.cmp=S.cmp.includes(d)?S.cmp.filter(x=>x!==d):[...S.cmp,d];render()});
+  const ca=app.querySelector("[data-cmpall]");if(ca)ca.onclick=()=>{S.cmp=S.area==="P"||ca.getAttribute("aria-pressed")==="true"?[]:DIST_IDS.filter(x=>x!==S.area);render()};
+  bindTips(app);
   app.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>openDetail(b.dataset.open));
   app.querySelectorAll("[data-tog]").forEach(b=>b.onclick=()=>{const id=b.dataset.tog;S.open.has(id)?S.open.delete(id):S.open.add(id);render()});
   const q=$("#q");q.oninput=()=>{S.q=q.value;const pos=q.selectionStart;render();const n=$("#q");n.focus();n.setSelectionRange(pos,pos)}}
+/* Districts in the ranking: all of them (or the ones picked) on the provincial view; the selected district plus the ones picked otherwise */
+function cmpIds(){const b=S.cmp.filter(d=>DIST_IDS.includes(d));return S.area==="P"?(b.length?b:DIST_IDS.slice()):[S.area,...b.filter(d=>d!==S.area)]}
+/* Areas shown wherever the page lists areas side by side: all on the provincial view, otherwise the province and the selected district */
+function viewAreas(){return S.area==="P"?AREAS:AREAS.filter(a=>a.id==="P"||a.id===S.area)}
+function ranked(ids){return ids.map(id=>({a:AREAS.find(x=>x.id===id),t:tally(countedItems(id),id)})).sort((x,y)=>(y.t.rate??-1)-(x.t.rate??-1)||DIST_IDS.indexOf(x.a.id)-DIST_IDS.indexOf(y.a.id))}
+function cmpBar(){const inArea=S.area!=="P",b=S.cmp;const allOn=inArea?DIST_IDS.every(d=>d===S.area||b.includes(d)):!b.length;
+  return `<div class="filters"><span class="meta">เปรียบเทียบ</span><button class="fchip" data-cmpall aria-pressed="${allOn}">${inArea?"เทียบทุกอำเภอ":"ทุกอำเภอ"}</button>${DISTRICTS.map(d=>{const on=d.id===S.area||b.includes(d.id);
+    return `<button class="fchip" data-cmp="${d.id}" aria-pressed="${on}"${d.id===S.area?" disabled":""}>${esc(d.name)}</button>`}).join("")}</div>`}
+function rankChart(rows,PT){if(!rows.length)return `<div class="empty">เลือกอำเภอที่ต้องการเปรียบเทียบ</div>`;
+  return `<div class="rk">${rows.map(({a,t})=>{const r=t.rate;
+    const tip=`${r==null?"ยังไม่มีผลประเมิน":fmtN(r,1)+"%"}\n${a.name}\nผ่าน ${t.passAll} จากที่ประเมินแล้ว ${t.evaluated}${t.watch?` (เฝ้าระวัง ${t.watch})`:""}\nใกล้เกณฑ์ ${t.near} · ไม่ผ่าน ${t.fail} · รอประเมิน ${t.pending}`;
+    return `<button class="rk-row${S.area!=="P"&&a.id!==S.area?" dim":""}" data-area="${a.id}" aria-pressed="${S.area===a.id}" data-tip="${esc(tip)}"><span class="nm">${esc(a.name)}</span><span class="rk-track">${r==null?"":`<i class="rk-bar" style="width:${r}%"></i>`}</span><span class="pc num"><b>${r==null?"—":fmtN(r,1)+"%"}</b> <small>${t.passAll}/${t.evaluated}</small></span></button>`}).join("")}
+    ${PT.rate!=null?`<div class="rk-ref" aria-hidden="true"><span></span><span><i style="left:${PT.rate}%"></i></span><span></span></div>`:""}</div>`}
+function cmpTable(rows,PT){const tr=(a,t,cls)=>`<tr class="${cls}"><td>${esc(a.name)}</td><td class="num">${t.total}</td><td class="num">${t.passAll}</td><td class="num">${t.near}</td><td class="num">${t.fail}</td><td class="num">${t.pending}</td><td class="num"><b>${t.rate==null?"—":fmtN(t.rate,1)+"%"}</b></td></tr>`;
+  return `<table class="cmpt"><thead><tr><th>พื้นที่</th><th>ตัวชี้วัด</th><th>ผ่าน</th><th>ใกล้เกณฑ์</th><th>ไม่ผ่าน</th><th>รอประเมิน</th><th>ร้อยละ</th></tr></thead><tbody>${rows.map(({a,t})=>tr(a,t,a.id===S.area?"cur":"")).join("")}${tr(AREAS[0],PT,"prov")}</tbody></table>`}
+/* Hover/focus readout for [data-tip] elements: the first line is the value, the rest describe it */
+function bindTips(root){let tip=$("#tip");if(!tip){tip=document.createElement("div");tip.id="tip";tip.className="tip";tip.setAttribute("role","tooltip");document.body.appendChild(tip)}tip.hidden=true;
+  const show=(el,x,y)=>{const [v,...rest]=el.dataset.tip.split("\n");const b=document.createElement("b");b.textContent=v;tip.replaceChildren(b,...rest.map(t=>{const d=document.createElement("div");d.textContent=t;return d}));tip.hidden=false;
+    tip.style.left=Math.max(8,Math.min(innerWidth-tip.offsetWidth-8,x+12))+"px";tip.style.top=Math.max(8,y-tip.offsetHeight-12)+"px"};
+  root.querySelectorAll("[data-tip]").forEach(el=>{el.onpointermove=e=>show(el,e.clientX,e.clientY);el.onpointerleave=el.onblur=()=>{tip.hidden=true};el.onfocus=()=>{const r=el.getBoundingClientRect();show(el,r.left+r.width/2,r.top)}})}
 function periodName(){return (S.settings.periods.find(p=>p.id===S.period)||{}).name||""}
 function listTable(area){const q=S.q.trim().toLowerCase();let rows="";
   for(const e of EXC){if(S.exF!=="all"&&S.exF!==e.id)continue;const tops=topItems().filter(k=>k.exc===e.id&&matchType(k));let body="",lastPlan=null;
@@ -518,7 +560,7 @@ function inputsText(k,inp){if(!inp)return "—";if(inp.forcePass&&!hasNum(k,inp)
   case "qualitative":return inp.pass===true?"ผ่าน":inp.pass===false?"ไม่ผ่าน":"—";
   default:return fmtN(num(inp.value),2)}}
 function openDetail(id){const k=S.byId[id];if(!k)return;S.detailId=id;const ks=kidsOf(k);const parent=k.parent&&S.byId[k.parent];
-  const rows=AREAS.filter(a=>applicable(k,a.id)).map(a=>{const ev=evalItem(k,a.id);const r=hasOwn(k)?getRes(k.id,a.id):null;const x=asOfOf(k,a.id);
+  const rows=viewAreas().filter(a=>applicable(k,a.id)).map(a=>{const ev=evalItem(k,a.id);const r=hasOwn(k)?getRes(k.id,a.id):null;const x=asOfOf(k,a.id);
     return `<tr><td>${esc(a.name)}</td><td class="num">${hasOwn(k)?esc(inputsText(k,ev.inp)):esc(ev.summary||"")}</td><td class="num">${esc(ev.value!=null?fmtValue(k,ev.value):"—")}</td><td>${chip(ev.status)}</td><td>${gapHtml(k,ev)||'<span class="meta">—</span>'}</td><td class="meta" style="white-space:nowrap">${x&&x.asOf?esc(fmtDay(x.asOf,true))+" "+srcBadge(x.src):"—"}</td><td class="meta">${r&&r.forcePass?"<b>ระบุผ่าน:</b> ":""}${r&&r.note?esc(r.note):""}</td></tr>`}).join("");
   const ruleTxt={all:"ตัวหลักผ่านเมื่อตัวย่อยผ่านทุกตัว",own:"ใช้ผลของตัวหลักเอง (ตัวย่อยไม่ผ่านก็ได้)",min:`ตัวหลักผ่านเมื่อผ่านอย่างน้อย ${k.minPass||1} ตัว`};
   const cntTxt={main:"นับเฉพาะตัวหลัก",both:"นับตัวหลักและตัวย่อย",subs:"นับเฉพาะตัวย่อย"};
@@ -535,7 +577,7 @@ function openDetail(id){const k=S.byId[id];if(!k)return;S.detailId=id;const ks=k
     <dt>ผู้รับผิดชอบ</dt><dd><div class="people">${(k.owners||[]).map(id=>personChip(id)).join("")||'<span class="meta">ยังไม่กำหนด</span>'}</div></dd>
     ${k.template?`<dt>KPI Template</dt><dd><a href="${esc(k.template)}" target="_blank" rel="noopener">เปิดเอกสาร</a></dd>`:""}
     ${k.remark?`<dt>หมายเหตุ</dt><dd>${esc(k.remark)}</dd>`:""}</dl>
-    <h3 style="font-size:16px">ผลรายพื้นที่ · ${esc(periodName())} · ${esc(affName(S.aff))}${S.demoOn?' <span class="meta">(ข้อมูลตัวอย่าง)</span>':""}</h3>
+    <h3 style="font-size:16px">ผลรายพื้นที่ · ${esc(periodName())} · ${esc(affName(S.aff))}${S.area!=="P"?` · ${esc(areaName(S.area))} เทียบภาพรวมจังหวัด`:""}${S.demoOn?' <span class="meta">(ข้อมูลตัวอย่าง)</span>':""}</h3>
     <div class="scroll"><table class="etable"><thead><tr><th>พื้นที่</th><th>ข้อมูล</th><th>ผลงาน</th><th>สถานะ</th><th>ระยะห่างจากเกณฑ์</th><th>ข้อมูล ณ</th><th>หมายเหตุ</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${hasOwn(k)?'<p class="note" style="margin:0">จำนวนที่ต้องเพิ่มหรือเพิ่มได้คำนวณจากตัวหาร (B) ปัจจุบัน หาก B เปลี่ยนในรอบถัดไป จำนวนจะเปลี่ยนตาม</p>':""}
     ${ks.length?`<h3 style="font-size:16px">ตัวย่อย</h3><div>${ks.map(c=>`<button class="btn small" style="margin:0 6px 6px 0" data-sub="${esc(c.id)}">${esc(c.code)} ${esc(c.name.slice(0,40))}${c.name.length>40?"…":""}</button>`).join("")}</div>`:""}
@@ -885,7 +927,7 @@ function exportMenu(scope){if(!S.dl)return "";return `<details class="exp"><summ
 const plain=h=>{const d=document.createElement("div");d.innerHTML=String(h??"");return d.textContent.replace(/\s+/g," ").trim()};
 const stName=s=>s?(ST[s]||ST.pending).t:"";
 function stamp(){const d=new Date();return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}${String(d.getDate()).padStart(2,"0")}`}
-function ctxLine(){const da=dataAsOf(S.area);const cut=curPeriod().asOf||da.max;return [`ปีงบประมาณ ${S.settings.year||2570}`,periodName(),cut?`ข้อมูล ณ วันที่ ${fmtDay(cut)}`:"",areaName(S.area),affName(S.aff),S.typeF!=="all"?`ประเภท ${typeName(S.typeF)}`:"",S.exF!=="all"?excOf(S.exF).name:"",S.demoOn?"ข้อมูลตัวอย่าง (ไม่ใช่ผลจริง)":""].filter(Boolean).join(" · ")}
+function ctxLine(){const da=dataAsOf(S.area);const cut=curPeriod().asOf||da.max;const cmp=cmpIds().filter(d=>d!==S.area);return [`ปีงบประมาณ ${S.settings.year||2570}`,periodName(),cut?`ข้อมูล ณ วันที่ ${fmtDay(cut)}`:"",areaName(S.area),cmp.length&&cmp.length<DIST_IDS.length-(S.area==="P"?0:1)?`เปรียบเทียบ ${cmp.map(areaName).join(", ")}`:"",affName(S.aff),S.typeF!=="all"?`ประเภท ${typeName(S.typeF)}`:"",S.exF!=="all"?excOf(S.exF).name:"",S.demoOn?"ข้อมูลตัวอย่าง (ไม่ใช่ผลจริง)":""].filter(Boolean).join(" · ")}
 function areaRow(a){const t=tally(countedItems(a.id),a.id);return [a.name,t.total,t.pass,t.watch,t.near,t.fail,t.pending,t.rate==null?"":+t.rate.toFixed(1)]}
 function kpiRows(area,withGap){const out=[];for(const k of topItems()){if(S.exF!=="all"&&k.exc!==S.exF)continue;if(!matchType(k))continue;
   for(const x of [k,...kidsOf(k).filter(matchType)]){const ev=evalItem(x,area);if(ev.status==="na")continue;
@@ -895,15 +937,15 @@ function kpiRows(area,withGap){const out=[];for(const k of topItems()){if(S.exF!
 function buildTables(scope){
   if(scope==="dash"){const items=countedItems(S.area);
     return {title:"รายงานผลการดำเนินงานตัวชี้วัด",file:`PLK-KPI_แดชบอร์ด_${periodName()}_${areaName(S.area)}`,tables:[
-      {name:"สรุปรายพื้นที่",head:["พื้นที่","ตัวชี้วัดที่ประเมิน","ผ่าน","ผ่าน*** เฝ้าระวัง","ใกล้เกณฑ์","ไม่ผ่าน","รอประเมิน","ร้อยละความสำเร็จ"],rows:AREAS.map(areaRow)},
+      {name:"สรุปรายพื้นที่",head:["พื้นที่","ตัวชี้วัดที่ประเมิน","ผ่าน","ผ่าน*** เฝ้าระวัง","ใกล้เกณฑ์","ไม่ผ่าน","รอประเมิน","ร้อยละความสำเร็จ"],rows:[AREAS[0],...ranked(cmpIds()).map(r=>r.a)].map(areaRow)},
       {name:"สรุปราย Excellence",head:["Excellence","ตัวชี้วัดที่ประเมิน","ผ่าน","ผ่าน*** เฝ้าระวัง","ใกล้เกณฑ์","ไม่ผ่าน","รอประเมิน","ร้อยละความสำเร็จ"],rows:EXC.map(e=>{const t=tally(items.filter(k=>k.exc===e.id),S.area);return [e.name,t.total,t.pass,t.watch,t.near,t.fail,t.pending,t.rate==null?"":+t.rate.toFixed(1)]})},
       {name:`รายตัวชี้วัด (${areaName(S.area)})`,head:["เลข","ตัวชี้วัด","Excellence","ประเภท","เกณฑ์","ผลงาน","สถานะ","ระยะห่างจากเกณฑ์","ข้อมูล ณ"],rows:kpiRows(S.area,true),wide:true},
-      {name:"สถานะรายพื้นที่",head:["เลข","ตัวชี้วัด",...AREAS.map(a=>a.id==="P"?"จังหวัด":a.name)],wide:true,rows:(()=>{const r=[];for(const k of topItems()){if(S.exF!=="all"&&k.exc!==S.exF||!matchType(k))continue;
-        for(const x of [k,...kidsOf(k).filter(matchType)])r.push([x.code,(x.parent?"   ":"")+x.name,...AREAS.map(a=>{const ev=evalItem(x,a.id);if(ev.status==="na")return "";const v=ev.value!=null?shortValue(x,ev.value):(ev.derived?ev.summary.replace("ผ่าน ",""):"");return {st:ev.status,v}})])}return r})()}]}}
+      {name:"สถานะรายพื้นที่",head:["เลข","ตัวชี้วัด",...viewAreas().map(a=>a.id==="P"?"จังหวัด":a.name)],wide:true,rows:(()=>{const r=[];for(const k of topItems()){if(S.exF!=="all"&&k.exc!==S.exF||!matchType(k))continue;
+        for(const x of [k,...kidsOf(k).filter(matchType)])r.push([x.code,(x.parent?"   ":"")+x.name,...viewAreas().map(a=>{const ev=evalItem(x,a.id);if(ev.status==="na")return "";const v=ev.value!=null?shortValue(x,ev.value):(ev.derived?ev.summary.replace("ผ่าน ",""):"");return {st:ev.status,v}})])}return r})()}]}}
   if(scope==="detail"){const k=S.byId[S.detailId];if(!k)return null;
     return {title:`${k.code} ${k.name}`,file:`PLK-KPI_ตัวชี้วัด-${k.code}_${periodName()}`,tables:[
       {name:"ข้อมูลตัวชี้วัด",head:["รายการ","รายละเอียด"],rows:[["Excellence",excOf(k.exc).name],["แผนงาน",k.plan||""],["โครงการ",k.project||""],["สูตรคำนวณ",hasOwn(k)?`${FORMULAS[k.formula]?.t||""} · ${FORMULAS[k.formula]?.f(k)||""}`:"ประเมินจากตัวย่อย"],["A",k.aLabel||""],["B",k.bLabel||""],["เกณฑ์",plain(critText(k))],["ระดับการประเมิน",k.level==="district"?"อำเภอ":"จังหวัด"],["ประเภท",typeLabels(k).join(", ")],["กลุ่มงาน",k.dept||""],["หน่วยงานเจ้าภาพส่วนกลาง",k.moph||""]]},
-      {name:"ผลรายพื้นที่",head:["พื้นที่","ข้อมูล","ผลงาน","สถานะ","ระยะห่างจากเกณฑ์","หมายเหตุ"],wide:true,rows:AREAS.filter(a=>applicable(k,a.id)).map(a=>{const ev=evalItem(k,a.id);const r=!S.demoOn&&S.results[resKey(k.id,a.id,S.period)];const g=gapInfo(k,ev);
+      {name:"ผลรายพื้นที่",head:["พื้นที่","ข้อมูล","ผลงาน","สถานะ","ระยะห่างจากเกณฑ์","หมายเหตุ"],wide:true,rows:viewAreas().filter(a=>applicable(k,a.id)).map(a=>{const ev=evalItem(k,a.id);const r=!S.demoOn&&S.results[resKey(k.id,a.id,S.period)];const g=gapInfo(k,ev);
         return [a.name,hasOwn(k)?inputsText(k,ev.inp):(ev.summary||""),ev.value!=null?fmtValue(k,ev.value):"",{st:ev.status},g?g.text:"",(r&&r.forcePass?"ระบุผ่าน: ":"")+(r&&r.note||"")]})}]}}
   if(scope==="entry"){const k=S.byId[S.entrySel];if(!k)return null;const aff=S.entryAff||"moph";
     const ih=plain(inputHeads(k).replace(/<\/th>/g,"|")).split("|").map(s=>s.trim()).filter(Boolean);

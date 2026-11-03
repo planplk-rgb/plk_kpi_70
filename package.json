@@ -1,6 +1,6 @@
 {
   "name": "plk-kpi",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "ระบบติดตามตัวชี้วัดกระทรวงสาธารณสุข สสจ.พิษณุโลก (แดชบอร์ด บันทึกผล ผู้ดูแลระบบ) — SQLite หรือ MySQL",
   "private": true,
   "engines": {
