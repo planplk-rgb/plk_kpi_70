@@ -38,11 +38,13 @@ const hashPw = (pw, salt) => crypto.scryptSync(String(pw), salt, 64).toString("h
 const samePw = (pw, a) => crypto.timingSafeEqual(Buffer.from(hashPw(pw || "", a.salt), "hex"), Buffer.from(a.hash, "hex"));
 let db;
 
-async function makeAccount({ username, password, name, email, role }) {
+async function makeAccount(a) {
   const salt = crypto.randomBytes(16).toString("hex"); const id = newId();
-  await db.insertAccount({ id, username: String(username).toLowerCase(), name: name || username, email, role: role || "user", status: "active", salt, hash: hashPw(password, salt), created_at: now() });
+  await db.insertAccount({ ...a, id, username: String(a.username).toLowerCase(), name: a.name || a.username, role: a.role || "user", status: a.status || "active", salt, hash: hashPw(a.password, salt), created_at: now() });
   return id;
 }
+async function adminPerms() { const c = await db.getDoc("config/roles"); return c && Array.isArray(c.data.adminPerms) ? c.data.adminPerms : Rules.DEFAULT_ADMIN_PERMS; }
+const pubAccount = (a) => a && { id: a.id, username: a.username, name: a.name, email: a.email, role: a.role, status: a.status, position: a.position || "", phone: a.phone || "", depts: a.depts || [], note: a.note || "", created_at: a.created_at, approved_by: a.approved_by || null, approved_at: a.approved_at || null };
 const audit = (by, op, p, data) => db.audit(now(), by, op, p, data).catch((e) => console.error("[plk-kpi] audit", e.message));
 
 /* Loads the documents the access rules need for one write, so rules.js can stay synchronous. */
@@ -50,7 +52,6 @@ async function ruleStore(user, p) {
   const m = new Map(); const [c, id] = p.split("/");
   if (c === "results" && user) {
     const k = await db.getDoc("kpis/" + id.split("~")[0]); if (k) { m.set("kpis/" + id.split("~")[0], k.data); if (k.data.parent) { const par = await db.getDoc("kpis/" + k.data.parent); if (par) m.set("kpis/" + k.data.parent, par.data); } }
-    const mem = await db.getDoc("members/" + user.id); if (mem) m.set("members/" + user.id, mem.data);
   }
   return { get: (x) => m.get(x) || null };
 }
@@ -61,7 +62,8 @@ async function currentUser(req) {
   const t = parseCookies(req).plk_sid; if (!t) return null;
   const s = await db.session(t); if (!s || s.expires_at < Date.now()) return null;
   const a = await db.accountById(s.account_id);
-  return a && a.status === "active" ? { id: a.id, username: a.username, name: a.name, email: a.email, role: a.role, status: a.status } : null;
+  if (!a || a.status !== "active") return null;
+  return { id: a.id, username: a.username, name: a.name, email: a.email, role: a.role, status: a.status, position: a.position || "", phone: a.phone || "", depts: a.depts || [], perms: Rules.permsFor(a.role, await adminPerms()) };
 }
 async function setSession(res, accountId) {
   const token = crypto.randomBytes(32).toString("base64url");
@@ -102,7 +104,6 @@ const newPw = async (id, pw) => { const salt = crypto.randomBytes(16).toString("
 /* ---------------- API ---------------- */
 async function api(req, res, url, user) {
   const p = url.pathname.replace(/^\/api\//, "");
-  const isAdmin = !!user && user.role === "admin";
 
   if (p === "session") return send(res, 200, { user, publicRead: PUBLIC_READ, allowRegister: ALLOW_REGISTER });
   if (p === "health") return send(res, 200, { ok: true, db: db.kind });
@@ -111,18 +112,22 @@ async function api(req, res, url, user) {
     const ip = ipOf(req); if (tooMany(ip)) return deny(res, "ลองเข้าสู่ระบบผิดหลายครั้ง กรุณารอ 10 นาที", 429);
     const b = await readBody(req, 10e3);
     const a = await db.accountByUsername(String(b.username || "").trim().toLowerCase());
-    if (!(a && a.status === "active" && samePw(b.password, a))) { fails.get(ip).push(Date.now()); return deny(res, "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง", 401); }
+    if (!(a && samePw(b.password, a))) { fails.get(ip).push(Date.now()); return deny(res, "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง", 401); }
+    if (a.status === "pending") return deny(res, "บัญชีนี้รอผู้ดูแลระบบอนุมัติ เมื่ออนุมัติแล้วจึงเข้าสู่ระบบได้", 403);
+    if (a.status === "rejected") return deny(res, "คำขอลงทะเบียนไม่ได้รับอนุมัติ ติดต่อผู้ดูแลระบบ" + (a.note ? " (" + a.note + ")" : ""), 403);
+    if (a.status !== "active") return deny(res, "บัญชีนี้ถูกระงับ ติดต่อผู้ดูแลระบบ", 403);
     await setSession(res, a.id); audit(a.id, "login", "accounts/" + a.id); return send(res, 200, { ok: true });
   }
   if (p === "register" && req.method === "POST") {
     if (!ALLOW_REGISTER) return deny(res, "ปิดการสมัครใช้งาน ติดต่อผู้ดูแลระบบ");
-    const b = await readBody(req, 10e3); const username = String(b.username || "").trim().toLowerCase();
-    if (!/^[a-z0-9._-]{3,40}$/.test(username)) return deny(res, "ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 . _ - ยาว 3–40 ตัว", 400);
-    if (String(b.password || "").length < 8) return deny(res, "รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร", 400);
-    if (!String(b.name || "").trim()) return deny(res, "กรอกชื่อ-สกุล", 400);
-    if (await db.accountByUsername(username)) return deny(res, "ชื่อผู้ใช้นี้มีผู้ใช้แล้ว", 409);
-    const id = await makeAccount({ username, password: b.password, name: String(b.name).trim().slice(0, 120), email: String(b.email || "").trim().slice(0, 200) });
-    await setSession(res, id); audit(id, "register", "accounts/" + id); return send(res, 200, { ok: true });
+    const ip = ipOf(req); if (tooMany(ip)) return deny(res, "ส่งคำขอบ่อยเกินไป กรุณารอ 10 นาที", 429);
+    const b = await readBody(req, 20e3); const chk = Rules.checkRegistration(b);
+    if (!chk.ok) return deny(res, chk.reason, 400);
+    if (await db.accountByUsername(chk.fields.username)) return deny(res, "ชื่อผู้ใช้นี้มีผู้ใช้แล้ว", 409);
+    if (await db.accountByEmail(chk.fields.email)) return deny(res, "อีเมลนี้ลงทะเบียนแล้ว", 409);
+    (fails.get(ip) || fails.set(ip, []).get(ip)).push(Date.now() - 9 * 60e3); // registrations count lightly toward the rate limit
+    const id = await makeAccount({ ...chk.fields, password: b.password, role: "user", status: "pending" });
+    audit(id, "register", "accounts/" + id, { ...chk.fields }); return send(res, 200, { ok: true, pending: true });
   }
   if (p === "logout" && req.method === "POST") {
     const t = parseCookies(req).plk_sid; if (t) await db.dropSession(t);
@@ -135,6 +140,15 @@ async function api(req, res, url, user) {
     if (String(b.newPassword || "").length < 8) return deny(res, "รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัวอักษร", 400);
     await newPw(user.id, b.newPassword); await db.dropSessionsOf(user.id, parseCookies(req).plk_sid);
     audit(user.id, "password", "accounts/" + user.id); return send(res, 200, { ok: true });
+  }
+  if (p === "me/profile" && req.method === "POST") {
+    if (!user) return deny(res, "login required", 401);
+    const b = await readBody(req, 10e3); const cur = await db.accountById(user.id);
+    const chk = Rules.checkRegistration({ ...cur, ...b, username: cur.username, password: "xxxxxxxx", depts: ["-"] });
+    if (!chk.ok) return deny(res, chk.reason, 400);
+    const other = await db.accountByEmail(chk.fields.email); if (other && other.id !== user.id) return deny(res, "อีเมลนี้มีผู้ใช้แล้ว", 409);
+    const f = { name: chk.fields.name, position: chk.fields.position, phone: chk.fields.phone, email: chk.fields.email };
+    await db.updateAccount(user.id, f); audit(user.id, "profile", "accounts/" + user.id, f); return send(res, 200, { ok: true });
   }
   if (p === "events") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive", "x-accel-buffering": "no" });
@@ -177,25 +191,25 @@ async function api(req, res, url, user) {
   }
   if (p === "search") { if (!user) return send(res, 200, []); return send(res, 200, await db.searchAccounts(String(url.searchParams.get("q") || "").toLowerCase())); }
 
-  /* ---- admin only ---- */
-  if (!isAdmin) return deny(res, "admin only", user ? 403 : 401);
-  if (p === "accounts" && req.method === "GET") return send(res, 200, await db.listAccounts());
+  /* ---- permissioned ---- */
+  if (!user) return deny(res, "login required", 401);
+  if (p === "accounts" && req.method === "GET") { if (!Rules.can(user, "users")) return deny(res, "ไม่มีสิทธิ์จัดการผู้ใช้"); return send(res, 200, (await db.listAccounts()).map(pubAccount)); }
   if (p.startsWith("accounts/") && req.method === "POST") {
     const id = decodeURIComponent(p.slice(9)); const b = await readBody(req, 10e3);
     const a = await db.accountById(id); if (!a) return deny(res, "no account", 404);
-    const losingAdmin = a.role === "admin" && a.status === "active" && ((b.role && b.role !== "admin") || b.status === "disabled");
-    if (losingAdmin && (await db.countActiveAdmins()) <= 1) return deny(res, "ต้องมีผู้ดูแลระบบอย่างน้อย 1 คน", 400);
-    if (b.password != null && String(b.password).length < 8) return deny(res, "รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร", 400);
-    const f = {};
-    if (["admin", "user"].includes(b.role)) f.role = b.role;
-    if (["active", "disabled"].includes(b.status)) f.status = b.status;
-    if (b.name) f.name = String(b.name).slice(0, 120);
+    const chk = Rules.checkAccountPatch(user, a, b, await db.countActive("super"));
+    if (!chk.ok) return deny(res, chk.reason, 400);
+    const f = chk.fields;
+    if (f.email) { const o = await db.accountByEmail(f.email.toLowerCase()); if (o && o.id !== id) return deny(res, "อีเมลนี้มีผู้ใช้แล้ว", 409); f.email = f.email.toLowerCase(); }
+    if (f.status === "active" && a.status !== "active") { f.approved_by = user.id; f.approved_at = now(); }
     await db.updateAccount(id, f);
     if (b.password) await newPw(id, b.password);
-    if (b.password || f.status === "disabled") await db.dropSessionsOf(id, "");
-    audit(user.id, "account", "accounts/" + id, { ...b, password: b.password ? "***" : undefined }); return send(res, 200, { ok: true });
+    if (b.password || (f.status && f.status !== "active") || f.role) await db.dropSessionsOf(id, "");
+    const op = f.status === "active" && a.status === "pending" ? "approve" : f.status === "rejected" ? "reject" : "account";
+    audit(user.id, op, "accounts/" + id, { ...b, password: b.password ? "***" : undefined }); return send(res, 200, { ok: true });
   }
-  if (p === "audit") return send(res, 200, await db.auditList(+(url.searchParams.get("limit") || 200)));
+  if (p === "audit") { if (!Rules.can(user, "audit")) return deny(res, "ไม่มีสิทธิ์ดูประวัติ"); return send(res, 200, await db.auditList(+(url.searchParams.get("limit") || 200))); }
+  if (!Rules.isSuper(user)) return deny(res, "เฉพาะผู้ดูแลระบบ");
   if (p === "backup") {
     const docs = {}; for (const r of await db.allDocs()) docs[r.path] = r.data;
     audit(user.id, "backup", "*"); return send(res, 200, { version: 1, exportedAt: now(), db: db.kind, docs, accounts: await db.exportAccounts() });
@@ -203,8 +217,10 @@ async function api(req, res, url, user) {
   if (p === "restore" && req.method === "POST") {
     const b = await readBody(req, 200e6); if (!b || typeof b.docs !== "object") return deny(res, "bad backup", 400);
     try { for (const dp of Object.keys(b.docs)) { Rules.split(dp); if (dp.length > 255) throw new Error("path too long: " + dp); } } catch (e) { return deny(res, "restore failed: " + e.message, 400); }
-    const accts = Array.isArray(b.accounts) && b.accounts.some((a) => a.role === "admin" && a.status === "active") ? b.accounts : null;
+    const accts = Array.isArray(b.accounts) && b.accounts.some((a) => (a.role === "super" || a.role === "admin") && a.status === "active")
+      ? b.accounts.map((a) => (b.accounts.some((x) => x.role === "super") || a.role !== "admin" ? a : { ...a, role: "super" })) : null;
     try { await db.replaceAll(b.docs, accts, user.id, now()); } catch (e) { return deny(res, "restore failed: " + e.message, 400); }
+    await migrateMembers();
     audit(user.id, "restore", "*", { docs: Object.keys(b.docs).length, accounts: accts ? accts.length : 0 }); broadcast("*"); return send(res, 200, { ok: true });
   }
   return deny(res, "not found", 404);
@@ -220,18 +236,45 @@ function serveStatic(req, res, url) {
   fs.createReadStream(fp).pipe(res);
 }
 
+/* Releases before 1.1.0 kept a user's groups in members/{id} and pending requests in requests/{id}.
+   Move them onto the accounts once, then remove those documents (they stay in older backups). */
+async function migrateMembers() {
+  const mem = await db.listColl("members"), req = await db.listColl("requests");
+  if (!mem.length && !req.length) return;
+  const byId = (p) => p.split("/")[1];
+  const rq = Object.fromEntries(req.map((r) => [byId(r.path), r.data || {}]));
+  let n = 0;
+  for (const m of mem) {
+    const id = byId(m.path), a = await db.accountById(id), d = m.data || {};
+    if (a && a.role === "user" && !(a.depts || []).length) {
+      await db.updateAccount(id, { depts: d.depts || [], status: d.status === "approved" ? a.status : "disabled", approved_by: d.approvedBy || null, approved_at: d.approvedAt || null }); n++;
+    }
+    await db.deleteDoc(m.path);
+  }
+  for (const r of req) {
+    const id = byId(r.path), a = await db.accountById(id), q = r.data || {};
+    if (a && a.role === "user" && !(a.depts || []).length && q.status === "pending") {
+      await db.updateAccount(id, { status: "pending", depts: q.depts || [], position: q.position || a.position || "", phone: q.phone || a.phone || "", note: q.note || "" }); n++;
+    }
+    await db.deleteDoc(r.path);
+  }
+  console.log(`[plk-kpi] moved group permissions of ${n} account(s) from members/requests onto accounts`);
+}
+
 async function main() {
   db = await DB.open(ENV, DATA_DIR);
   if (!(await db.countDocs())) {
     const seedFile = path.join(PUBLIC, "seed.json");
     if (fs.existsSync(seedFile)) { const seed = JSON.parse(fs.readFileSync(seedFile, "utf8")); await db.seed(seed.docs || {}, now()); console.log(`[plk-kpi] loaded ${Object.keys(seed.docs || {}).length} documents from seed.json`); }
   }
-  if (!(await db.countActiveAdmins())) {
+  if (!(await db.countActive("super"))) await db.promoteLegacyAdmins(); // first release had only "admin"; those become super users
+  if (!(await db.countActive("super"))) {
     const username = ENV.ADMIN_USERNAME || "admin"; const password = ENV.ADMIN_PASSWORD || crypto.randomBytes(9).toString("base64url");
-    if (await db.accountByUsername(username)) { const a = await db.accountByUsername(username); await db.updateAccount(a.id, { role: "admin", status: "active" }); await newPw(a.id, password); }
-    else await makeAccount({ username, password, name: "ผู้ดูแลระบบ", role: "admin" });
+    if (await db.accountByUsername(username)) { const a = await db.accountByUsername(username); await db.updateAccount(a.id, { role: "super", status: "active" }); await newPw(a.id, password); }
+    else await makeAccount({ username, password, name: "ผู้ดูแลระบบ", role: "super", status: "active", position: "ผู้ดูแลระบบ" });
     console.log(`[plk-kpi] administrator "${username}" ready${ENV.ADMIN_PASSWORD ? "" : ` with password: ${password}  (change it after logging in)`}`);
   }
+  await migrateMembers();
   setInterval(() => db.purgeSessions(Date.now()).catch(() => {}), 3600e3).unref();
   setInterval(() => { for (const r of clients) r.write(": ping\n\n"); }, 25e3).unref();
 

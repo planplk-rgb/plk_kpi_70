@@ -34,8 +34,7 @@
   function serverBackend() {
     const j = async (url, opt) => {
       const r = await fetch(url, { credentials: "same-origin", headers: { "content-type": "application/json" }, ...(opt || {}) });
-      if (r.status === 401 || r.status === 403) { const b = await r.json().catch(() => ({})); throw err("invalid_argument", b.error || "not allowed"); }
-      if (!r.ok) throw err("unavailable", "HTTP " + r.status);
+      if (!r.ok) { const b = await r.json().catch(() => ({})); throw err(r.status >= 500 ? "unavailable" : "invalid_argument", b.error || (r.status === 401 || r.status === 403 ? "not allowed" : "HTTP " + r.status)); }
       return r.json();
     };
     const listeners = new Set();
@@ -60,6 +59,7 @@
       register: (b) => j("api/register", { method: "POST", body: JSON.stringify(b) }),
       logout: () => j("api/logout", { method: "POST", body: "{}" }),
       changePassword: (o, n) => j("api/me/password", { method: "POST", body: JSON.stringify({ oldPassword: o, newPassword: n }) }),
+      saveProfile: (b) => j("api/me/profile", { method: "POST", body: JSON.stringify(b) }),
       accounts: () => j("api/accounts"),
       updateAccount: (id, patch) => j("api/accounts/" + encodeURIComponent(id), { method: "POST", body: JSON.stringify(patch) }),
       audit: (n) => j("api/audit?limit=" + (n || 200)),
@@ -69,11 +69,14 @@
   }
 
   function demoBackend() {
-    const KEY = "plk-kpi-demo-v1", RKEY = "plk-kpi-demo-role";
+    const KEY = "plk-kpi-demo-v2", RKEY = "plk-kpi-demo-role";
+    const R = window.PLKRules;
+    const T = new Date().toISOString();
     const ACCOUNTS0 = [
-      { id: "u_demo_admin", username: "admin", name: "ผู้ดูแลระบบ (ทดลอง)", role: "admin", status: "active" },
-      { id: "u_demo_resp", username: "resp", name: "ผู้รับผิดชอบ กลุ่มงานส่งเสริมสุขภาพ (ทดลอง)", role: "user", status: "active" },
-      { id: "u_demo_new", username: "newuser", name: "ผู้ใช้ใหม่ ยังไม่ได้รับสิทธิ์ (ทดลอง)", role: "user", status: "active" },
+      { id: "u_demo_super", username: "superadmin", name: "ผู้ดูแลระบบ (ทดลอง)", role: "super", status: "active", position: "นักวิชาการสาธารณสุข", phone: "055-000000", email: "super@example.go.th", depts: [], created_at: T },
+      { id: "u_demo_admin", username: "admin", name: "แอดมิน (ทดลอง)", role: "admin", status: "active", position: "นักวิชาการสาธารณสุข", phone: "055-000001", email: "admin@example.go.th", depts: [], created_at: T },
+      { id: "u_demo_resp", username: "resp", name: "ผู้รับผิดชอบ กลุ่มงานส่งเสริมสุขภาพ (ทดลอง)", role: "user", status: "active", position: "นักวิชาการสาธารณสุข", phone: "055-000002", email: "resp@example.go.th", depts: ["กลุ่มงานส่งเสริมสุขภาพ"], created_at: T, approved_by: "u_demo_super", approved_at: T },
+      { id: "u_demo_new", username: "newncd", name: "ผู้ลงทะเบียนใหม่ กลุ่มงาน NCD (ทดลอง)", role: "user", status: "pending", position: "พยาบาลวิชาชีพ", phone: "081-0000000", email: "ncd@example.go.th", depts: ["กลุ่มงานควบคุมโรคไม่ติดต่อสุขภาพจิตและยาเสพติด"], note: "รับผิดชอบตัวชี้วัด DM/HT", created_at: T },
     ];
     let st = null;
     const load = () => { try { st = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { st = null; } };
@@ -84,21 +87,23 @@
       if (st && st.docs) return;
       let seed = { docs: {} };
       try { seed = await (await fetch("seed.json")).json(); } catch (e) {}
-      st = { docs: seed.docs || {}, accounts: ACCOUNTS0, audit: [] };
-      st.docs["members/u_demo_resp"] = { status: "approved", depts: ["กลุ่มงานส่งเสริมสุขภาพ"], approvedBy: "u_demo_admin", approvedAt: new Date().toISOString() };
+      st = { docs: seed.docs || {}, accounts: clone(ACCOUNTS0), audit: [] };
       save();
     }
-    const role = () => { try { return localStorage.getItem(RKEY) || "admin"; } catch (e) { return "admin"; } };
-    const me = () => { const r = role(); const id = r === "admin" ? "u_demo_admin" : r === "resp" ? "u_demo_resp" : r === "new" ? "u_demo_new" : null; return id ? (st.accounts.find((a) => a.id === id) || null) : null; };
+    const role = () => { try { return localStorage.getItem(RKEY) || "super"; } catch (e) { return "super"; } };
+    const ROLE_ID = { super: "u_demo_super", admin: "u_demo_admin", resp: "u_demo_resp" };
+    const adminPerms = () => (st.docs["config/roles"] && st.docs["config/roles"].adminPerms) || R.DEFAULT_ADMIN_PERMS;
+    const me = () => { const a = st.accounts.find((x) => x.id === ROLE_ID[role()]); return a && a.status === "active" ? { ...a, perms: R.permsFor(a.role, adminPerms()) } : null; };
     const store = { get: (p) => (st.docs[p] ? st.docs[p] : null) };
     const listeners = new Set();
     window.addEventListener("storage", (e) => { if (e.key === KEY) { load(); listeners.forEach((f) => f("*")); } });
-    const R = window.PLKRules;
     const w = (f) => async (...a) => { await (ready = ready || init()); return f(...a); };
+    const log = (op, path) => { const u = me(); st.audit.unshift({ at: new Date().toISOString(), by: u && u.id, op, path }); st.audit = st.audit.slice(0, 300); };
+    const pub = (a) => { const { salt, hash, password, ...x } = a; return clone(x); };
     return {
       demo: true, role, setRole(r) { try { localStorage.setItem(RKEY, r); } catch (e) {} },
       reset() { try { localStorage.removeItem(KEY); } catch (e) {} },
-      session: w(async () => ({ user: me(), publicRead: true })),
+      session: w(async () => ({ user: me() && pub(me()), publicRead: true })),
       getDoc: w(async (p) => { if (!R.canRead(me(), p, true)) return { exists: false }; const d = st.docs[p]; return d ? { exists: true, data: clone(d) } : { exists: false }; }),
       query: w(async (c, filters) => Object.entries(st.docs).filter(([p, d]) => p.startsWith(c + "/") && p.split("/").length === 2 && R.canRead(me(), p, true) && matchWhere(d, filters || [])).map(([p, d]) => ({ id: p.split("/")[1], data: clone(d) }))),
       write: w(async (op, path, data) => {
@@ -108,17 +113,30 @@
         const chk = R.checkWrite(u, path, body, op, store);
         if (!chk.ok) throw err("invalid_argument", chk.reason);
         if (op === "delete") delete st.docs[path]; else st.docs[path] = clone(chk.data);
-        st.audit.unshift({ at: new Date().toISOString(), by: u && u.id, op, path }); st.audit = st.audit.slice(0, 300);
-        save(); listeners.forEach((f) => f(path)); return { ok: true };
+        log(op, path); save(); listeners.forEach((f) => f(path)); return { ok: true };
       }),
       onChange(f) { listeners.add(f); },
       profiles: w(async (ids) => Object.fromEntries(ids.map((id) => { const a = st.accounts.find((x) => x.id === id); return [id, { name: a ? a.name : "" }]; }))),
-      search: w(async (q) => { if (!me()) return []; q = String(q || "").toLowerCase(); return st.accounts.filter((a) => !q || a.name.toLowerCase().includes(q) || a.username.includes(q)).slice(0, 8).map((a) => ({ id: a.id, name: a.name, email: null })); }),
-      accounts: w(async () => st.accounts.map((a) => ({ ...a }))),
-      updateAccount: w(async (id, patch) => { const a = st.accounts.find((x) => x.id === id); if (!a) throw err("invalid_argument", "no account"); if (patch.role) a.role = patch.role; if (patch.status) a.status = patch.status; if (patch.name) a.name = patch.name; save(); return { ok: true }; }),
-      audit: w(async () => st.audit),
-      backup: w(async () => ({ version: 1, docs: st.docs })),
-      restore: w(async (data) => { if (!data || !data.docs) throw err("invalid_argument", "bad backup"); st.docs = data.docs; save(); listeners.forEach((f) => f("*")); return { ok: true }; }),
+      search: w(async (q) => { if (!me()) return []; q = String(q || "").toLowerCase(); return st.accounts.filter((a) => a.status === "active" && (!q || a.name.toLowerCase().includes(q) || a.username.includes(q))).slice(0, 8).map((a) => ({ id: a.id, name: a.name, email: a.email })); }),
+      register: w(async (b) => {
+        const chk = R.checkRegistration(b); if (!chk.ok) throw err("invalid_argument", chk.reason);
+        if (st.accounts.some((a) => a.username === chk.fields.username)) throw err("invalid_argument", "ชื่อผู้ใช้นี้มีผู้ใช้แล้ว");
+        if (st.accounts.some((a) => a.email === chk.fields.email)) throw err("invalid_argument", "อีเมลนี้ลงทะเบียนแล้ว");
+        const id = "u_" + rid(); st.accounts.push({ ...chk.fields, id, role: "user", status: "pending", created_at: new Date().toISOString() }); log("register", "accounts/" + id); save(); return { ok: true, pending: true };
+      }),
+      accounts: w(async () => { if (!R.can(me(), "users")) throw err("invalid_argument", "ไม่มีสิทธิ์จัดการผู้ใช้"); return st.accounts.map(pub); }),
+      updateAccount: w(async (id, patch) => {
+        const a = st.accounts.find((x) => x.id === id); if (!a) throw err("invalid_argument", "no account");
+        const chk = R.checkAccountPatch(me(), a, patch, st.accounts.filter((x) => x.role === "super" && x.status === "active").length);
+        if (!chk.ok) throw err("invalid_argument", chk.reason);
+        if (chk.fields.status === "active" && a.status !== "active") { a.approved_by = me().id; a.approved_at = new Date().toISOString(); }
+        Object.assign(a, chk.fields); log(chk.fields.status === "active" ? "approve" : chk.fields.status === "rejected" ? "reject" : "account", "accounts/" + id); save(); listeners.forEach((f) => f("*")); return { ok: true };
+      }),
+      saveProfile: w(async (b) => { const u = me(); if (!u) throw err("invalid_argument", "login required"); const a = st.accounts.find((x) => x.id === u.id); const chk = R.checkRegistration({ ...a, ...b, password: "xxxxxxxx", depts: ["-"] }); if (!chk.ok) throw err("invalid_argument", chk.reason); Object.assign(a, { name: chk.fields.name, position: chk.fields.position, phone: chk.fields.phone, email: chk.fields.email }); save(); return { ok: true }; }),
+      changePassword: async () => { throw err("invalid_argument", "โหมดทดลองไม่มีรหัสผ่าน ใช้ช่อง “บทบาท” สลับผู้ใช้"); },
+      audit: w(async () => { if (!R.can(me(), "audit")) throw err("invalid_argument", "ไม่มีสิทธิ์ดูประวัติ"); return st.audit; }),
+      backup: w(async () => { if (!R.isSuper(me())) throw err("invalid_argument", "เฉพาะผู้ดูแลระบบ"); return { version: 1, docs: st.docs }; }),
+      restore: w(async (data) => { if (!R.isSuper(me())) throw err("invalid_argument", "เฉพาะผู้ดูแลระบบ"); if (!data || !data.docs) throw err("invalid_argument", "bad backup"); st.docs = data.docs; save(); listeners.forEach((f) => f("*")); return { ok: true }; }),
     };
   }
 
@@ -168,7 +186,7 @@
   let sessionP = null;
   const session = () => (sessionP = sessionP || B.session().catch(() => ({ user: null, publicRead: false })));
   function makeUser() {
-    const meObj = async () => { const s = await session(); const u = s.user; return { id: u ? u.id : null, name: u ? u.name : "", avatarUrl: avatar(u ? u.name : "?", u ? u.id : "anon"), color: colorOf(u && u.id), email: u ? u.email || null : null, isOwner: !!(u && u.role === "admin"), canEdit: !!(u && u.role === "admin") }; };
+    const meObj = async () => { const s = await session(); const u = s.user; return { id: u ? u.id : null, name: u ? u.name : "", avatarUrl: avatar(u ? u.name : "?", u ? u.id : "anon"), color: colorOf(u && u.id), email: u ? u.email || null : null, isOwner: !!(u && u.role === "super"), canEdit: !!(u && (u.role === "super" || u.role === "admin")) }; };
     return Object.freeze({
       me: meObj,
       id: async () => (await meObj()).id,
@@ -197,6 +215,8 @@
   /* ================= host features for the admin pages ================= */
   window.PLK_HOST = {
     mode: MODE,
+    /** The signed-in account with role, status, depts and effective perms (null for a visitor). */
+    me: async () => (await session()).user || null,
     accounts: () => B.accounts(), updateAccount: (id, p) => B.updateAccount(id, p),
     audit: (n) => B.audit(n), backup: () => B.backup(), restore: (d) => B.restore(d),
   };
@@ -214,53 +234,90 @@
     onMount && onMount(box, close); const f = box.querySelector("input"); f && f.focus();
     return close;
   }
+  async function deptList() { try { const d = await B.getDoc("settings/main"); if (d && d.exists && Array.isArray(d.data.depts) && d.data.depts.length) return d.data.depts; } catch (e) {} return window.DEPTS || []; }
   function loginDialog(tab) {
-    modal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h2 style="font-size:19px;margin:0">${tab === "reg" ? "สมัครใช้งาน" : "เข้าสู่ระบบ"}</h2><button class="btn small" data-x>ปิด</button></div>
+    if (tab === "reg") return registerDialog();
+    modal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h2 style="font-size:19px;margin:0">เข้าสู่ระบบ</h2><button class="btn small" data-x>ปิด</button></div>
       <form id="authF" class="form" style="grid-template-columns:1fr">
         <label class="f"><span>ชื่อผู้ใช้</span><input id="aU" autocomplete="username" required></label>
-        <label class="f"><span>รหัสผ่าน${tab === "reg" ? " (อย่างน้อย 8 ตัวอักษร)" : ""}</span><input id="aP" type="password" autocomplete="${tab === "reg" ? "new-password" : "current-password"}" required></label>
-        ${tab === "reg" ? `<label class="f"><span>ชื่อ-สกุล</span><input id="aN" required></label><label class="f"><span>อีเมล (ไม่บังคับ)</span><input id="aE" type="email"></label>` : ""}
+        <label class="f"><span>รหัสผ่าน</span><input id="aP" type="password" autocomplete="current-password" required></label>
         <p class="note" id="aMsg" style="margin:0;color:var(--fail)"></p>
-        <div class="save-row"><button type="button" class="btn small" id="aSw">${tab === "reg" ? "มีบัญชีแล้ว เข้าสู่ระบบ" : "ยังไม่มีบัญชี สมัครใช้งาน"}</button><button class="btn primary" type="submit">${tab === "reg" ? "สมัครใช้งาน" : "เข้าสู่ระบบ"}</button></div>
-        ${tab === "reg" ? '<p class="note" style="margin:0">สมัครแล้วเข้าแท็บ “ลงทะเบียน/บันทึกผล” เพื่อขอสิทธิ์บันทึกผลจากผู้ดูแลระบบ</p>' : ""}
+        <div class="save-row"><button type="button" class="btn small" id="aSw">ผู้รับผิดชอบตัวชี้วัด ลงทะเบียนที่นี่</button><button class="btn primary" type="submit">เข้าสู่ระบบ</button></div>
+        <p class="note" style="margin:0">ลืมรหัสผ่าน ติดต่อผู้ดูแลระบบเพื่อตั้งรหัสผ่านใหม่</p>
       </form>`, (box, close) => {
-      box.querySelector("#aSw").onclick = () => { close(); loginDialog(tab === "reg" ? "login" : "reg"); };
+      box.querySelector("#aSw").onclick = () => { close(); registerDialog(); };
       box.querySelector("#authF").onsubmit = async (e) => {
         e.preventDefault(); const m = box.querySelector("#aMsg");
-        try {
-          if (tab === "reg") await B.register({ username: box.querySelector("#aU").value.trim(), password: box.querySelector("#aP").value, name: box.querySelector("#aN").value.trim(), email: box.querySelector("#aE").value.trim() });
-          else await B.login(box.querySelector("#aU").value.trim(), box.querySelector("#aP").value);
-          location.reload();
-        } catch (x) { m.textContent = x.message === "not allowed" ? "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" : x.message; }
+        try { await B.login(box.querySelector("#aU").value.trim(), box.querySelector("#aP").value); location.reload(); }
+        catch (x) { m.textContent = x.message === "not allowed" ? "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" : x.message; }
       };
     });
   }
-  function passwordDialog() {
-    modal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h2 style="font-size:19px;margin:0">เปลี่ยนรหัสผ่าน</h2><button class="btn small" data-x>ปิด</button></div>
-      <form id="pwF" class="form" style="grid-template-columns:1fr"><label class="f"><span>รหัสผ่านเดิม</span><input id="pO" type="password" autocomplete="current-password" required></label>
-      <label class="f"><span>รหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร)</span><input id="pN" type="password" autocomplete="new-password" required></label><p class="note" id="pMsg" style="margin:0"></p>
-      <div class="save-row"><button class="btn primary" type="submit">บันทึก</button></div></form>`, (box, close) => {
-      box.querySelector("#pwF").onsubmit = async (e) => { e.preventDefault(); try { await B.changePassword(box.querySelector("#pO").value, box.querySelector("#pN").value); close(); } catch (x) { box.querySelector("#pMsg").textContent = x.message; } };
+  async function registerDialog() {
+    if (MODE === "server" && CFG.allowRegister === false) { modal(`<h2 style="font-size:19px;margin:0 0 8px">ลงทะเบียน</h2><p>ระบบปิดการลงทะเบียนด้วยตนเอง กรุณาติดต่อผู้ดูแลระบบ</p><div class="save-row"><button class="btn" data-x>ปิด</button></div>`); return; }
+    const depts = await deptList();
+    const close0 = modal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><h2 style="font-size:19px;margin:0">ลงทะเบียนผู้รับผิดชอบตัวชี้วัด</h2><button class="btn small" data-x>ปิด</button></div>
+      <p class="note" style="margin:0 0 10px">ตั้งชื่อผู้ใช้และรหัสผ่านเอง เมื่อผู้ดูแลระบบอนุมัติแล้วจึงเข้าสู่ระบบได้ ช่องที่มี * ต้องกรอก</p>
+      <form id="regF" class="form" novalidate>
+        <label class="f"><span>ชื่อผู้ใช้ *</span><input id="rU" autocomplete="username" placeholder="a-z 0-9 . _ - อย่างน้อย 3 ตัว" required></label>
+        <label class="f"><span>ชื่อ-สกุล *</span><input id="rN" autocomplete="name" required></label>
+        <label class="f"><span>รหัสผ่าน * (อย่างน้อย 8 ตัวอักษร)</span><input id="rP" type="password" autocomplete="new-password" required></label>
+        <label class="f"><span>ยืนยันรหัสผ่าน *</span><input id="rP2" type="password" autocomplete="new-password" required></label>
+        <label class="f"><span>ตำแหน่ง *</span><input id="rPos" placeholder="เช่น นักวิชาการสาธารณสุขชำนาญการ" required></label>
+        <label class="f"><span>เบอร์โทรศัพท์ *</span><input id="rTel" type="tel" inputmode="tel" autocomplete="tel" required></label>
+        <label class="f full"><span>อีเมล *</span><input id="rE" type="email" autocomplete="email" required></label>
+        <div class="f full"><span>กลุ่มงานที่รับผิดชอบตัวชี้วัด * (เลือกได้มากกว่า 1)</span><div class="checks" style="max-height:160px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px">${depts.map((d) => `<label><input type="checkbox" class="rD" value="${esc(d)}"> ${esc(d)}</label>`).join("") || '<span class="meta">ยังไม่มีรายชื่อกลุ่มงาน</span>'}</div></div>
+        <label class="f full"><span>ตัวชี้วัดที่รับผิดชอบ / หมายเหตุถึงผู้ดูแลระบบ</span><textarea id="rNote" rows="2"></textarea></label>
+        <p class="note full" id="rMsg" style="margin:0;color:var(--fail)"></p>
+        <div class="save-row full"><button type="button" class="btn small" id="rSw">มีบัญชีแล้ว เข้าสู่ระบบ</button><button class="btn primary" type="submit">ส่งคำขอลงทะเบียน</button></div>
+      </form>`, (box, close) => {
+      box.style.width = "min(640px,calc(100% - 32px))"; box.style.maxHeight = "calc(100% - 32px)"; box.style.overflowY = "auto";
+      box.querySelector("#rSw").onclick = () => { close(); loginDialog("login"); };
+      box.querySelector("#regF").onsubmit = async (e) => {
+        e.preventDefault(); const m = box.querySelector("#rMsg"); const v = (id) => box.querySelector(id).value;
+        if (v("#rP") !== v("#rP2")) { m.textContent = "ยืนยันรหัสผ่านไม่ตรงกัน"; return; }
+        const b = { username: v("#rU").trim(), password: v("#rP"), name: v("#rN").trim(), position: v("#rPos").trim(), phone: v("#rTel").trim(), email: v("#rE").trim(), note: v("#rNote").trim(), depts: [...box.querySelectorAll(".rD")].filter((c) => c.checked).map((c) => c.value) };
+        const chk = window.PLKRules.checkRegistration(b); if (!chk.ok) { m.textContent = chk.reason; return; }
+        const btn = box.querySelector("[type=submit]"); btn.disabled = true;
+        try { await B.register(b); close(); modal(`<h2 style="font-size:19px;margin:0 0 8px">ส่งคำขอลงทะเบียนแล้ว</h2><p style="margin:0 0 6px">ชื่อผู้ใช้ <b>${esc(chk.fields.username)}</b> รอผู้ดูแลระบบอนุมัติและกำหนดสิทธิ์ เมื่อได้รับอนุมัติแล้วเข้าสู่ระบบด้วยชื่อผู้ใช้และรหัสผ่านที่ตั้งไว้</p><p class="note" style="margin:0">หากต้องการเร่งการอนุมัติ ติดต่อผู้ดูแลระบบ กลุ่มงานพัฒนายุทธศาสตร์สาธารณสุข</p><div class="save-row" style="margin-top:12px"><button class="btn primary" data-x>ตกลง</button></div>`); }
+        catch (x) { btn.disabled = false; m.textContent = x.message; }
+      };
+    });
+    return close0;
+  }
+  async function accountDialog() {
+    const u = (await session()).user || {};
+    modal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h2 style="font-size:19px;margin:0">บัญชีของฉัน</h2><button class="btn small" data-x>ปิด</button></div>
+      <p class="note" style="margin:0 0 8px">ชื่อผู้ใช้ <b>${esc(u.username || "")}</b> · ${esc((window.PLKRules.ROLES || {})[u.role] || "")}${(u.depts || []).length ? " · " + esc(u.depts.join(", ")) : ""}</p>
+      <form id="pfF" class="form"><label class="f"><span>ชื่อ-สกุล</span><input id="fN" value="${esc(u.name || "")}"></label><label class="f"><span>ตำแหน่ง</span><input id="fPos" value="${esc(u.position || "")}"></label>
+      <label class="f"><span>เบอร์โทรศัพท์</span><input id="fTel" value="${esc(u.phone || "")}"></label><label class="f"><span>อีเมล</span><input id="fE" type="email" value="${esc(u.email || "")}"></label>
+      <div class="save-row full"><span class="note" id="fMsg"></span><button class="btn primary" type="submit">บันทึกข้อมูลติดต่อ</button></div></form>
+      <h3 style="font-size:16px;margin:14px 0 6px">เปลี่ยนรหัสผ่าน</h3>
+      <form id="pwF" class="form"><label class="f"><span>รหัสผ่านเดิม</span><input id="pO" type="password" autocomplete="current-password" required></label>
+      <label class="f"><span>รหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร)</span><input id="pN" type="password" autocomplete="new-password" required></label>
+      <div class="save-row full"><span class="note" id="pMsg"></span><button class="btn" type="submit">เปลี่ยนรหัสผ่าน</button></div></form>`, (box) => {
+      box.style.width = "min(600px,calc(100% - 32px))";
+      box.querySelector("#pfF").onsubmit = async (e) => { e.preventDefault(); const m = box.querySelector("#fMsg"); try { await B.saveProfile({ name: box.querySelector("#fN").value, position: box.querySelector("#fPos").value, phone: box.querySelector("#fTel").value, email: box.querySelector("#fE").value }); m.textContent = "บันทึกแล้ว"; sessionP = null; } catch (x) { m.textContent = x.message; } };
+      box.querySelector("#pwF").onsubmit = async (e) => { e.preventDefault(); const m = box.querySelector("#pMsg"); try { await B.changePassword(box.querySelector("#pO").value, box.querySelector("#pN").value); m.textContent = "เปลี่ยนรหัสผ่านแล้ว"; } catch (x) { m.textContent = x.message; } };
     });
   }
   window.PLK_AUTH = {
     /** HTML for the header; the app calls this after it knows who is viewing. */
     button(me) {
       if (MODE === "demo") {
-        const r = B.role();
-        return `<label class="demo-role" title="โหมดทดลอง: สลับบทบาทเพื่อดูแต่ละส่วน">บทบาท <select id="demoRole">
-          <option value="admin" ${r === "admin" ? "selected" : ""}>ผู้ดูแลระบบ</option><option value="resp" ${r === "resp" ? "selected" : ""}>ผู้รับผิดชอบ (ส่งเสริมสุขภาพ)</option>
-          <option value="new" ${r === "new" ? "selected" : ""}>ผู้ใช้ใหม่ ยังไม่ได้รับสิทธิ์</option><option value="guest" ${r === "guest" ? "selected" : ""}>ผู้เยี่ยมชม (ไม่ล็อกอิน)</option></select></label>
-          <button class="btn small" id="demoReset" title="ล้างข้อมูลที่ทดลองบันทึกในเบราว์เซอร์นี้">ล้างข้อมูลทดลอง</button>`;
+        const r = B.role(); const o = (v, t) => `<option value="${v}" ${r === v ? "selected" : ""}>${t}</option>`;
+        return `<label class="demo-role" title="โหมดทดลอง: สลับบทบาทเพื่อดูแต่ละส่วน">บทบาท <select id="demoRole">${o("super", "ผู้ดูแลระบบ")}${o("admin", "แอดมิน")}${o("resp", "ผู้ใช้ระดับกลุ่มงาน")}${o("guest", "ผู้เยี่ยมชม (ไม่ล็อกอิน)")}</select></label>
+          ${r === "guest" ? '<button class="btn small" id="regBtn">ลงทะเบียน</button>' : ""}<button class="btn small" id="demoReset" title="ล้างข้อมูลที่ทดลองบันทึกในเบราว์เซอร์นี้">ล้างข้อมูลทดลอง</button>`;
       }
-      return me && me.id ? `<button class="btn small" id="pwBtn">เปลี่ยนรหัสผ่าน</button><button class="btn small" id="logoutBtn">ออกจากระบบ</button>` : `<button class="btn small primary" id="loginBtn">เข้าสู่ระบบ</button>`;
+      return me && me.id ? `<button class="btn small" id="acctBtn">บัญชีของฉัน</button><button class="btn small" id="logoutBtn">ออกจากระบบ</button>` : `${CFG.allowRegister === false ? "" : '<button class="btn small" id="regBtn">ลงทะเบียน</button>'}<button class="btn small primary" id="loginBtn">เข้าสู่ระบบ</button>`;
     },
   };
   document.addEventListener("click", (e) => {
     const t = e.target.closest("button,select"); if (!t) return;
     if (t.id === "loginBtn") loginDialog("login");
     if (t.id === "logoutBtn") B.logout().finally(() => location.reload());
-    if (t.id === "pwBtn") passwordDialog();
+    if (t.id === "acctBtn") accountDialog();
+    if (t.id === "regBtn") registerDialog();
     if (t.id === "demoReset") { B.reset(); location.reload(); }
   });
   document.addEventListener("change", (e) => { if (e.target.id === "demoRole") { B.setRole(e.target.value); location.reload(); } });

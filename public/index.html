@@ -223,10 +223,11 @@ const DEPTS=["กลุ่มงานส่งเสริมสุขภาพ
 const AFFS=[{id:"all",name:"ทุกหน่วยบริการ"},{id:"moph",name:"ในสังกัด สป.สธ."},{id:"other",name:"นอกสังกัด สป.สธ."}];
 const affName=id=>(AFFS.find(a=>a.id===id)||AFFS[0]).name;
 const DIST_CODE={"6501":"d01","6502":"d02","6503":"d03","6504":"d04","6505":"d05","6506":"d06","6507":"d07","6508":"d08","6509":"d09"};
+window.DEPTS=DEPTS;
 const DEFAULT_SETTINGS={year:2570,periods:[{id:"r1",name:"รอบ 3 เดือน",start:"2026-10-01",end:"2026-12-31"},{id:"r2",name:"รอบ 6 เดือน",start:"2026-10-01",end:"2027-03-31"},{id:"r3",name:"รอบ 9 เดือน",start:"2026-10-01",end:"2027-06-30"},{id:"r4",name:"รอบ 12 เดือน",start:"2026-10-01",end:"2027-09-30"}],currentPeriod:"r1",depts:DEPTS,otherHosp:[],types:[{id:"hkpi",name:"Health KPI"},{id:"insp",name:"ตรวจราชการ"},{id:"pa",name:"PA"},{id:"flag",name:"10 Flagship"},{id:"one",name:"7 ONE"}]};
 
 /* ================= STATE ================= */
-const S={db:null,user:null,myId:null,isAdmin:false,canWrite:null,kpis:[],byId:{},kidsOf:{},results:{},hdc:{},member:null,myReq:null,members:{},requests:{},aff:"all",entryAff:"moph",settings:DEFAULT_SETTINGS,
+const S={db:null,user:null,myId:null,isAdmin:false,me:null,role:null,perms:[],pendingCount:0,canWrite:null,kpis:[],byId:{},kidsOf:{},results:{},hdc:{},member:null,myReq:null,members:{},requests:{},aff:"all",entryAff:"moph",settings:DEFAULT_SETTINGS,
   period:null,area:"P",view:"dashboard",demoOn:false,demoTouched:false,demo:null,loadedK:false,loadedR:false,
   exF:"all",typeF:"all",stF:"all",q:"",open:new Set(),adminTab:"kpis",entrySel:null,entryMineOnly:true,entryDirty:false,dbError:null};
 
@@ -404,11 +405,15 @@ function indexKpis(list){S.kpis=list.slice().sort((a,b)=>(num(a.order)??999)-(nu
   S.byId={};S.kidsOf={};for(const k of S.kpis)S.byId[k.id]=k;for(const k of S.kpis)if(k.parent&&S.byId[k.parent])(S.kidsOf[k.parent]=S.kidsOf[k.parent]||[]).push(k)}
 
 /* ================= RENDER: SHELL ================= */
+const ROLE_T={super:"ผู้ดูแลระบบ",admin:"แอดมิน",user:"ผู้ใช้ระดับกลุ่มงาน"};
+function can(p){return S.role==="super"||(S.perms||[]).includes(p)}
+const ADMIN_TABS=[["kpis","ตัวชี้วัด","kpi"],["people","ผู้ใช้งานและสิทธิ์","users"],["hdc","ข้อมูล HDC","hdc"],["settings","ตั้งค่า","settings"],["audit","ประวัติและสำรองข้อมูล","audit"]];
+function adminTabs(){return ADMIN_TABS.filter(t=>can(t[2])||(t[0]==="audit"&&S.role==="super")).map(t=>t[0]==="audit"&&S.role!=="super"?[t[0],"ประวัติการแก้ไข",t[2]]:t)}
 function setView(v){if(v==="entry"&&!S.myId)v="dashboard";if(v==="admin"&&!S.isAdmin)v="dashboard";S.view=v;
   document.querySelectorAll(".tab").forEach(t=>t.setAttribute("aria-current",t.dataset.view===v?"page":"false"));render()}
 function render(){$("#yearLbl").textContent=S.settings.year||2570;
-  const et=document.querySelector('[data-view="entry"]');et.hidden=!S.myId;et.textContent=S.isAdmin||(S.member&&S.member.status==="approved")?"บันทึกผล":"ลงทะเบียน/บันทึกผล";
-  const rc=$("#roleChip");if(rc)rc.textContent=S.isAdmin?"ผู้ดูแลระบบ":(S.member&&S.member.status==="approved"?"ผู้รับผิดชอบ":"ผู้ใช้");
+  const et=document.querySelector('[data-view="entry"]');et.hidden=!S.myId;et.textContent="บันทึกผล";
+  const rc=$("#roleChip");if(rc)rc.textContent=ROLE_T[S.role]||"ผู้ใช้";
   document.querySelector('[data-view="admin"]').hidden=!S.isAdmin;
   if(S.view==="dashboard")renderDashboard();else if(S.view==="entry")renderEntry();else renderAdmin()}
 function periodSelect(id){return `<select id="${id}">${S.settings.periods.map(p=>`<option value="${esc(p.id)}" ${p.id===S.period?"selected":""}>${esc(p.name)}</option>`).join("")}</select>`}
@@ -544,35 +549,20 @@ function entryAreas(k){if(k.level==="district"){const a=inclDistricts(k).slice()
 function entryAffs(k){return k.affSplit?["moph","other"]:["moph"]}
 function isMine(k){const m=S.member;const par=k.parent&&S.byId[k.parent];const approved=m&&m.status==="approved";
   return (approved&&((m.depts||[]).includes(k.dept)||(par&&(m.depts||[]).includes(par.dept))))||(k.owners||[]).includes(S.myId)||!!(par&&(par.owners||[]).includes(S.myId))}
-function canEnter(k){if(S.isAdmin)return true;if(!S.member||S.member.status!=="approved")return false;return isMine(k)}
-function myItems(){if(!S.myId)return [];return S.kpis.filter(k=>hasOwn(k)&&canEnter(k)&&(S.isAdmin?isMine(k):true))}
-function entryList(){return S.isAdmin&&!S.entryMineOnly?S.kpis.filter(hasOwn):myItems()}
+function canEnter(k){if(can("entryAll"))return true;if(!S.member||S.member.status!=="approved")return false;return isMine(k)}
+function myItems(){if(!S.myId)return [];return S.kpis.filter(k=>hasOwn(k)&&isMine(k))}
+function entryList(){return can("entryAll")&&!S.entryMineOnly?S.kpis.filter(hasOwn):myItems()}
 function renderEntry(){const app=$("#app");if(S.entryDirty&&$("#entryForm")){refreshEntryList();return}
   if(!S.myId){app.innerHTML=`<div class="panel empty">กด “เข้าสู่ระบบ” มุมขวาบนเพื่อบันทึกผล</div>`;return}
   const approved=S.member&&S.member.status==="approved";
-  if(!S.isAdmin&&!approved){renderRegister(app);return}
+  if(!can("entryAll")&&!approved){app.innerHTML=`<div class="panel empty">บัญชีนี้ยังไม่ได้รับสิทธิ์บันทึกผล ติดต่อผู้ดูแลระบบ</div>`;return}
   const list=entryList();if(S.entrySel&&!list.find(k=>k.id===S.entrySel))S.entrySel=null;if(!S.entrySel&&list.length)S.entrySel=list[0].id;
   let h=`<div class="bar"><h1 style="font-size:22px;margin-right:auto">บันทึกผลการดำเนินงาน</h1>${exportMenu("entry")}<label>รอบรายงาน${periodSelect("ePer")}</label>
-    ${S.isAdmin?`<label class="toggle"><input type="checkbox" id="mineOnly" ${S.entryMineOnly?"checked":""}> เฉพาะที่ฉันรับผิดชอบ</label>`:""}</div>
-    ${approved&&!S.isAdmin?`<p class="note" style="margin:0">สิทธิ์บันทึกผลของคุณ: ${(S.member.depts||[]).map(esc).join(", ")||"เฉพาะตัวชี้วัดที่ได้รับมอบหมาย"}</p>`:""}`;
-  if(!list.length){h+=`<div class="panel empty">${S.isAdmin?"ยังไม่มีตัวชี้วัดที่คุณรับผิดชอบ ยกเลิกช่อง “เฉพาะที่ฉันรับผิดชอบ” เพื่อบันทึกแทนผู้รับผิดชอบ":"ยังไม่มีตัวชี้วัดของกลุ่มงานที่คุณได้รับสิทธิ์ ติดต่อผู้ดูแลระบบ"}</div>`;app.innerHTML=h;bindEntryTop();return}
+    ${can("entryAll")?`<label class="toggle"><input type="checkbox" id="mineOnly" ${S.entryMineOnly?"checked":""}> เฉพาะที่ฉันรับผิดชอบ</label>`:""}</div>
+    ${approved&&!can("entryAll")?`<p class="note" style="margin:0">สิทธิ์บันทึกผลของคุณ: ${(S.member.depts||[]).map(esc).join(", ")||"เฉพาะตัวชี้วัดที่ได้รับมอบหมาย"}</p>`:""}`;
+  if(!list.length){h+=`<div class="panel empty">${can("entryAll")?"ยังไม่มีตัวชี้วัดที่คุณรับผิดชอบ ยกเลิกช่อง “เฉพาะที่ฉันรับผิดชอบ” เพื่อบันทึกแทนผู้รับผิดชอบ":"ยังไม่มีตัวชี้วัดของกลุ่มงานที่คุณได้รับสิทธิ์ ติดต่อผู้ดูแลระบบ"}</div>`;app.innerHTML=h;bindEntryTop();return}
   h+=`<div class="entry"><div class="panel" style="padding:10px"><div class="mine" id="mineList"></div></div><div class="panel" id="entryPane"></div></div>`;
   app.innerHTML=h;bindEntryTop();refreshEntryList();renderEntryForm()}
-function renderRegister(app){const q=S.myReq,m=S.member;const depts=S.settings.depts||DEPTS;const sel=new Set((q&&q.depts)||[]);
-  let status="";
-  if(m&&m.status==="revoked")status=`<div class="banner">สิทธิ์บันทึกผลของบัญชีนี้ถูกระงับ ติดต่อผู้ดูแลระบบ</div>`;
-  else if(q&&q.status==="pending")status=`<div class="banner">ส่งคำขอแล้วเมื่อ ${esc(fmtDate(new Date(q.requestedAt)))} รอผู้ดูแลระบบอนุมัติ แก้ไขคำขอได้ด้านล่าง</div>`;
-  else if(q&&q.status==="rejected")status=`<div class="banner">คำขอไม่ได้รับอนุมัติ${q.reason?": "+esc(q.reason):""} ส่งคำขอใหม่ได้ด้านล่าง</div>`;
-  app.innerHTML=`<div class="bar"><h1 style="font-size:22px;margin-right:auto">ลงทะเบียนผู้รับผิดชอบตัวชี้วัด</h1></div>${status}
-  <form class="panel" id="regForm" style="max-width:760px"><p class="note" style="margin-top:0">ผู้รับผิดชอบตัวชี้วัดของแต่ละกลุ่มงานลงทะเบียนที่นี่ เมื่อผู้ดูแลระบบอนุมัติแล้วจะบันทึกผลตัวชี้วัดของกลุ่มงานที่ได้รับสิทธิ์ได้</p>
-  <div class="form"><div class="f full"><span>กลุ่มงานที่รับผิดชอบ (เลือกได้มากกว่า 1)</span><div class="checks">${depts.map(d=>`<label><input type="checkbox" class="rDept" value="${esc(d)}" ${sel.has(d)?"checked":""}> ${esc(d)}</label>`).join("")}</div></div>
-  <label class="f"><span>ตำแหน่ง</span><input type="text" id="rPos" value="${esc(q&&q.position||"")}" placeholder="เช่น นักวิชาการสาธารณสุขชำนาญการ"></label>
-  <label class="f"><span>เบอร์โทรติดต่อ</span><input type="text" id="rTel" value="${esc(q&&q.phone||"")}" inputmode="tel"></label>
-  <label class="f full"><span>ตัวชี้วัดที่รับผิดชอบ / หมายเหตุถึงผู้ดูแลระบบ</span><textarea id="rNote" rows="2">${esc(q&&q.note||"")}</textarea></label></div>
-  <div class="save-row" style="margin-top:12px"><span class="note" id="rMsg">${""}</span><button class="btn primary" type="submit">${q&&q.status==="pending"?"บันทึกการแก้ไขคำขอ":"ส่งคำขอสิทธิ์"}</button></div></form>`;
-  $("#regForm").onsubmit=async e=>{e.preventDefault();const ds=[...document.querySelectorAll(".rDept")].filter(c=>c.checked).map(c=>c.value);if(!ds.length){$("#rMsg").textContent="เลือกกลุ่มงานอย่างน้อย 1 กลุ่ม";return}
-    try{await S.db.doc("requests/"+S.myId).set({uid:S.myId,depts:ds,position:$("#rPos").value.trim(),phone:$("#rTel").value.trim(),note:$("#rNote").value.trim(),status:"pending",requestedAt:new Date().toISOString()});toast("ส่งคำขอแล้ว")}
-    catch(err){$("#rMsg").textContent="ส่งคำขอไม่สำเร็จ ลองเข้าสู่ระบบใหม่"}}}
 function bindEntryTop(){const p=$("#ePer");if(p)p.onchange=e=>{if(S.entryDirty&&!confirmLeave())return(e.target.value=S.period);changePeriod(e.target.value)};
   const m=$("#mineOnly");if(m)m.onchange=e=>{S.entryMineOnly=e.target.checked;S.entrySel=null;S.entryDirty=false;render()}}
 function confirmLeave(){toast("มีข้อมูลที่ยังไม่บันทึก กด “บันทึก” หรือ “ยกเลิกการแก้ไข” ก่อน");return false}
@@ -659,9 +649,10 @@ function renderEntryForm(){const pane=$("#entryPane");if(!pane)return;const k=S.
 function fmtStamp(iso){if(!iso)return "";const d=new Date(iso);if(isNaN(d))return "";return d.toLocaleString("th-TH",{day:"numeric",month:"short",year:"2-digit",hour:"2-digit",minute:"2-digit"}).replace(/[๐-๙]/g,c=>"๐๑๒๓๔๕๖๗๘๙".indexOf(c))+" น."}
 
 /* ================= RENDER: ADMIN ================= */
-function renderAdmin(){const app=$("#app");const pend=Object.values(S.requests).filter(q=>q.status==="pending"&&!(S.members[q.uid]&&S.members[q.uid].status==="approved")).length;
-  app.innerHTML=`<div class="bar"><h1 style="font-size:22px;margin-right:auto">ผู้ดูแลระบบ</h1>${exportMenu("admin")}</div>
-    <div class="subtabs" role="tablist"><button data-at="kpis" aria-current="${S.adminTab==="kpis"}">ตัวชี้วัด</button><button data-at="people" aria-current="${S.adminTab==="people"}">ผู้ใช้งานและสิทธิ์${pend?` <span class="chip s-near">${pend}</span>`:""}</button><button data-at="hdc" aria-current="${S.adminTab==="hdc"}">ข้อมูล HDC</button><button data-at="settings" aria-current="${S.adminTab==="settings"}">ตั้งค่า</button><button data-at="audit" aria-current="${S.adminTab==="audit"}">ประวัติและสำรองข้อมูล</button></div>
+function renderAdmin(){const app=$("#app");const tabs=adminTabs();if(!tabs.length){app.innerHTML='<div class="panel empty">บัญชีนี้ยังไม่ได้รับสิทธิ์ในส่วนผู้ดูแลระบบ</div>';return}
+  if(!tabs.find(t=>t[0]===S.adminTab))S.adminTab=tabs[0][0];const pend=S.pendingCount;
+  app.innerHTML=`<div class="bar"><h1 style="font-size:22px;margin-right:auto">${S.role==="super"?"ผู้ดูแลระบบ":"แอดมิน"}</h1>${exportMenu("admin")}</div>
+    <div class="subtabs" role="tablist">${tabs.map(t=>`<button data-at="${t[0]}" aria-current="${S.adminTab===t[0]}">${t[1]}${t[0]==="people"&&pend?` <span class="chip s-near">${pend}</span>`:""}</button>`).join("")}</div>
     <div id="adminBody"></div>`;
   app.querySelectorAll("[data-at]").forEach(b=>b.onclick=()=>{S.adminTab=b.dataset.at;renderAdmin()});
   const body=$("#adminBody");
@@ -679,37 +670,43 @@ function renderAdmin(){const app=$("#app");const pend=Object.values(S.requests).
   $("#addK").onclick=()=>editKpi(null);body.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>editKpi(b.dataset.edit));paintPeople(body)}
 
 function deptChecks(cls,sel){return (S.settings.depts||DEPTS).map(d=>`<label><input type="checkbox" class="${cls}" value="${esc(d)}" ${sel.includes(d)?"checked":""}> ${esc(d.replace("กลุ่มงาน",""))}</label>`).join("")}
-function adminPeople(body){const reqs=Object.values(S.requests).filter(q=>q.status==="pending"&&!(S.members[q.uid]&&S.members[q.uid].status==="approved"));const mem=Object.entries(S.members);
-  const kpiCount=depts=>S.kpis.filter(k=>hasOwn(k)&&((depts||[]).includes(k.dept)||(k.parent&&S.byId[k.parent]&&(depts||[]).includes(S.byId[k.parent].dept)))).length;
-  body.innerHTML=`<div class="panel"><h2>คำขอรอการอนุมัติ<small>${reqs.length} รายการ</small></h2>
-    ${reqs.length?`<div class="scroll"><table class="list"><thead><tr><th>ผู้ขอ</th><th>กลุ่มงานที่ให้สิทธิ์</th><th>ข้อมูลประกอบ</th><th></th></tr></thead><tbody>${reqs.map(q=>`<tr data-req="${esc(q.uid)}"><td>${personChip(q.uid)}<div class="meta">${esc(fmtStamp(q.requestedAt))}</div></td>
-      <td><div class="checks" style="font-size:13px">${deptChecks("aDept",q.depts||[])}</div></td><td class="meta">${esc(q.position||"")}${q.phone?"<br>โทร "+esc(q.phone):""}${q.note?"<br>"+esc(q.note):""}</td>
-      <td style="white-space:nowrap"><button class="btn small primary" data-approve="${esc(q.uid)}">อนุมัติ</button> <button class="btn small danger" data-reject="${esc(q.uid)}">ไม่อนุมัติ</button></td></tr>`).join("")}</tbody></table></div>`:'<p class="meta">ไม่มีคำขอใหม่</p>'}</div>
-  <div class="panel" style="margin-top:16px"><h2>ผู้มีสิทธิ์บันทึกผล<small>${mem.filter(([,m])=>m.status==="approved").length} คน</small></h2>
-    <div class="scroll"><table class="list"><thead><tr><th>ผู้ใช้</th><th>กลุ่มงานที่บันทึกได้</th><th>สถานะ</th><th></th></tr></thead><tbody>${mem.length?mem.map(([id,m])=>`<tr data-mem="${esc(id)}"><td>${personChip(id)}<div class="meta">อนุมัติ ${esc(fmtStamp(m.approvedAt))}</div></td>
-      <td><div class="checks" style="font-size:13px">${deptChecks("mDept",m.depts||[])}</div><div class="meta">บันทึกได้ ${kpiCount(m.depts)} ตัวชี้วัด</div></td><td>${m.status==="approved"?'<span class="chip s-pass">ใช้งาน</span>':'<span class="chip s-fail">ระงับ</span>'}</td>
-      <td style="white-space:nowrap"><button class="btn small" data-msave="${esc(id)}">บันทึกกลุ่มงาน</button> ${m.status==="approved"?`<button class="btn small danger" data-mrev="${esc(id)}">ระงับสิทธิ์</button>`:`<button class="btn small" data-mres="${esc(id)}">คืนสิทธิ์</button>`}</td></tr>`).join(""):'<tr><td colspan="4" class="meta">ยังไม่มีผู้ได้รับสิทธิ์</td></tr>'}</tbody></table></div></div>
-  <div class="panel" style="margin-top:16px"><h2>เพิ่มผู้มีสิทธิ์โดยตรง</h2><div class="form"><div class="f full"><span>ค้นหาผู้ใช้ในองค์กร</span><input type="search" id="pQ" placeholder="พิมพ์ชื่อหรืออีเมล" autocomplete="off"><div id="pHits"></div><div class="people" id="pSel"></div></div>
-    <div class="f full"><span>กลุ่มงานที่ให้สิทธิ์</span><div class="checks">${deptChecks("pDept",[])}</div></div></div><div class="save-row" style="margin-top:10px"><button class="btn primary" id="pAdd">ให้สิทธิ์</button></div></div>
-  <div class="panel" style="margin-top:16px"><p class="note" style="margin:0">ผู้มีสิทธิ์บันทึกผลจะบันทึกได้เฉพาะตัวชี้วัดของกลุ่มงานที่ได้รับสิทธิ์ และตัวที่ระบุชื่อเป็นผู้รับผิดชอบในหน้าแก้ไขตัวชี้วัด เซิร์ฟเวอร์ตรวจสิทธิ์นี้ทุกครั้งที่บันทึก ผู้ดูแลระบบกำหนดได้ในส่วน “บัญชีผู้ใช้” ด้านล่าง</p></div>
-  <div class="panel" style="margin-top:16px" id="acctPanel"><h2>บัญชีผู้ใช้</h2><div id="acctBody" class="meta">กำลังโหลด…</div></div>`;
-  const now=()=>new Date().toISOString();
+async function loadAccounts(){if(!window.PLK_HOST||!can("users"))return [];try{const l=await PLK_HOST.accounts();S.pendingCount=l.filter(a=>a.status==="pending").length;return l}catch(e){return null}}
+const ST_CHIP={pending:'<span class="chip s-near">รออนุมัติ</span>',active:'<span class="chip s-pass">ใช้งาน</span>',rejected:'<span class="chip s-pending">ไม่อนุมัติ</span>',disabled:'<span class="chip s-fail">ระงับ</span>'};
+async function adminPeople(body){body.innerHTML='<div class="panel meta">กำลังโหลดรายชื่อ…</div>';const list=await loadAccounts();
+  if(!list){body.innerHTML='<div class="panel empty">โหลดรายชื่อบัญชีไม่ได้</div>';return}
+  const sup=S.role==="super";const kpiCount=depts=>S.kpis.filter(k=>hasOwn(k)&&((depts||[]).includes(k.dept)||(k.parent&&S.byId[k.parent]&&(depts||[]).includes(S.byId[k.parent].dept)))).length;
+  const manageable=a=>sup||a.role==="user";
+  const roleSel=(a,id)=>sup?`<select id="${id}">${Object.entries(ROLE_T).map(([v,t])=>`<option value="${v}" ${a.role===v?"selected":""}>${t}</option>`).join("")}</select>`:`<span class="meta">${ROLE_T[a.role]||a.role}</span>`;
+  const contact=a=>`${esc(a.position||"")}${a.phone?`<br>โทร ${esc(a.phone)}`:""}${a.email?`<br>${esc(a.email)}`:""}`;
+  const pend=list.filter(a=>a.status==="pending");const others=list.filter(a=>a.status!=="pending").sort((x,y)=>(x.status!=="active")-(y.status!=="active")||String(x.name).localeCompare(String(y.name),"th"));
+  let h=`<div class="panel"><div class="bar" style="margin-bottom:6px"><h2 style="margin:0 auto 0 0">คำขอลงทะเบียนรออนุมัติ<small>${pend.length} รายการ</small></h2><button class="btn small" id="pRef">โหลดใหม่</button></div>
+    ${pend.length?`<div class="scroll"><table class="list"><thead><tr><th>ผู้ขอ</th><th>ตำแหน่ง / ติดต่อ</th><th>กลุ่มงานที่ให้สิทธิ์</th><th>ระดับสิทธิ์</th><th></th></tr></thead><tbody>${pend.map(a=>`<tr data-acc="${esc(a.id)}"><td style="min-width:150px"><b>${esc(a.name)}</b><div class="meta">ชื่อผู้ใช้ ${esc(a.username)}<br>ลงทะเบียน ${esc(fmtStamp(a.created_at||a.createdAt))}</div>${a.note?`<div class="meta" style="margin-top:4px">หมายเหตุ: ${esc(a.note)}</div>`:""}</td>
+      <td class="meta">${contact(a)}</td><td><div class="checks" style="font-size:13px">${deptChecks("aDept",a.depts||[])}</div></td><td>${roleSel(a,"rl_"+a.id)}</td>
+      <td style="white-space:nowrap"><button class="btn small primary" data-approve="${esc(a.id)}">อนุมัติ</button> <button class="btn small danger" data-reject="${esc(a.id)}">ไม่อนุมัติ</button></td></tr>`).join("")}</tbody></table></div>`:'<p class="meta">ไม่มีคำขอใหม่</p>'}</div>
+  <div class="panel" style="margin-top:16px"><h2>บัญชีผู้ใช้<small>ใช้งาน ${list.filter(a=>a.status==="active").length} คน</small></h2>
+    <div class="scroll"><table class="list"><thead><tr><th>ผู้ใช้</th><th>ตำแหน่ง / ติดต่อ</th><th>กลุ่มงานที่บันทึกได้</th><th>ระดับสิทธิ์</th><th>สถานะ</th><th></th></tr></thead><tbody>
+    ${others.map(a=>{const m=manageable(a)&&a.id!==S.myId||sup;return `<tr data-acc="${esc(a.id)}"><td style="min-width:150px"><b>${esc(a.name)}</b>${a.id===S.myId?' <span class="tchip">ฉัน</span>':""}<div class="meta">${esc(a.username)}</div></td><td class="meta">${contact(a)}</td>
+      <td>${a.role!=="user"?`<span class="meta">${a.role==="super"?"ทุกตัวชี้วัด":"ตามสิทธิ์ของแอดมิน"}</span>`:m?`<div class="checks" style="font-size:13px">${deptChecks("mDept",a.depts||[])}</div><div class="meta">บันทึกได้ ${kpiCount(a.depts)} ตัวชี้วัด</div>`:`<span class="meta">${(a.depts||[]).map(esc).join(", ")||"—"}</span>`}</td>
+      <td>${m?roleSel(a,"rl_"+a.id):`<span class="meta">${ROLE_T[a.role]}</span>`}</td><td>${ST_CHIP[a.status]||esc(a.status)}</td>
+      <td style="white-space:nowrap">${m?`<button class="btn small" data-msave="${esc(a.id)}">บันทึก</button> ${a.status==="active"?(a.id===S.myId?"":`<button class="btn small danger" data-st="${esc(a.id)}" data-v="disabled">ระงับ</button>`):`<button class="btn small" data-st="${esc(a.id)}" data-v="active">เปิดใช้งาน</button>`} ${PLK_HOST.mode==="server"?`<button class="btn small" data-pw="${esc(a.id)}">ตั้งรหัสผ่านใหม่</button>`:""}`:'<span class="meta">เฉพาะผู้ดูแลระบบ</span>'}</td></tr>`}).join("")||'<tr><td colspan="6" class="meta">ยังไม่มีบัญชี</td></tr>'}</tbody></table></div>
+    <p class="note">ผู้ใช้ระดับกลุ่มงานบันทึกได้เฉพาะตัวชี้วัดของกลุ่มงานที่ได้รับสิทธิ์ และตัวที่ระบุชื่อเป็นผู้รับผิดชอบในหน้าแก้ไขตัวชี้วัด เซิร์ฟเวอร์ตรวจสิทธิ์ทุกครั้งที่บันทึก${sup?" ต้องมีผู้ดูแลระบบที่ใช้งานอย่างน้อย 1 คนเสมอ":" แอดมินจัดการได้เฉพาะผู้ใช้ระดับกลุ่มงาน"}</p></div>`;
+  if(sup){let ap=PLKRules.DEFAULT_ADMIN_PERMS;try{const d=await S.db.doc("config/roles").get();if(d.exists&&Array.isArray(d.data().adminPerms))ap=d.data().adminPerms}catch(e){}
+    h+=`<div class="panel" style="margin-top:16px"><h2>สิทธิ์ของแอดมิน</h2><p class="note" style="margin-top:0">เลือกส่วนที่แอดมินแก้ไขได้ ผู้ดูแลระบบทำได้ทุกส่วนเสมอ รวมถึงกำหนดระดับสิทธิ์ สำรองและกู้คืนข้อมูล ผู้ใช้ระดับกลุ่มงานบันทึกผลได้เฉพาะกลุ่มงานของตน</p>
+      <div class="checks">${Object.entries(PLKRules.PERMS).map(([k,t])=>`<label><input type="checkbox" class="apChk" value="${k}" ${ap.includes(k)?"checked":""}> ${esc(t)}</label>`).join("")}</div>
+      <div class="save-row" style="margin-top:10px"><span class="note">มีผลเมื่อแอดมินโหลดหน้าใหม่</span><button class="btn primary" id="apSave">บันทึกสิทธิ์แอดมิน</button></div></div>`}
+  body.innerHTML=h;
   const checked=(root,cls)=>[...root.querySelectorAll("."+cls)].filter(c=>c.checked).map(c=>c.value);
-  body.querySelectorAll("[data-approve]").forEach(b=>b.onclick=async()=>{const id=b.dataset.approve;const ds=checked(b.closest("tr"),"aDept");if(!ds.length){toast("เลือกกลุ่มงานอย่างน้อย 1 กลุ่ม");return}
-    try{await S.db.doc("members/"+id).set({status:"approved",depts:ds,approvedBy:S.myId,approvedAt:now()});await S.db.doc("requests/"+id).update({status:"approved",decidedBy:S.myId,decidedAt:now()});toast("อนุมัติแล้ว")}catch(e){toast("อนุมัติไม่สำเร็จ")}});
-  body.querySelectorAll("[data-reject]").forEach(b=>b.onclick=async()=>{const id=b.dataset.reject;if(!b.dataset.armed){b.dataset.armed="1";b.textContent="ยืนยันไม่อนุมัติ";return}
-    try{await S.db.doc("requests/"+id).update({status:"rejected",decidedBy:S.myId,decidedAt:now()});toast("บันทึกแล้ว")}catch(e){toast("บันทึกไม่สำเร็จ")}});
-  body.querySelectorAll("[data-msave]").forEach(b=>b.onclick=async()=>{const id=b.dataset.msave;try{await S.db.doc("members/"+id).update({depts:checked(b.closest("tr"),"mDept"),updatedBy:S.myId,updatedAt:now()});toast("บันทึกกลุ่มงานแล้ว")}catch(e){toast("บันทึกไม่สำเร็จ")}});
-  body.querySelectorAll("[data-mrev]").forEach(b=>b.onclick=async()=>{if(!b.dataset.armed){b.dataset.armed="1";b.textContent="ยืนยันระงับ";return}try{await S.db.doc("members/"+b.dataset.mrev).update({status:"revoked",updatedBy:S.myId,updatedAt:now()});toast("ระงับสิทธิ์แล้ว")}catch(e){toast("ไม่สำเร็จ")}});
-  body.querySelectorAll("[data-mres]").forEach(b=>b.onclick=async()=>{try{await S.db.doc("members/"+b.dataset.mres).update({status:"approved",updatedBy:S.myId,updatedAt:now()});toast("คืนสิทธิ์แล้ว")}catch(e){toast("ไม่สำเร็จ")}});
-  const picked=new Set();const drawSel=()=>{$("#pSel").innerHTML=[...picked].map(id=>personChip(id,true)).join("");$("#pSel").querySelectorAll("[data-rm]").forEach(x=>x.onclick=()=>{picked.delete(x.dataset.rm);drawSel()});paintPeople($("#pSel"))};
-  const q=$("#pQ");const search=async()=>{if(!S.user)return;const hits=(await S.user.search(q.value.trim())).filter(h=>!picked.has(h.id));const box=$("#pHits");
-    box.innerHTML=hits.length?`<div class="hits">${hits.map(h=>`<button type="button" data-add="${esc(h.id)}"><img alt="" src="${esc(h.avatarUrl)}"><span></span></button>`).join("")}</div>`:"";
-    box.querySelectorAll("[data-add]").forEach((x,i)=>{x.querySelector("span").textContent=hits[i].name;x.onclick=()=>{picked.add(x.dataset.add);q.value="";box.innerHTML="";drawSel()}})};
-  q.addEventListener("focus",search);q.addEventListener("input",search);
-  $("#pAdd").onclick=async()=>{const ds=checked(body,"pDept");if(!picked.size||!ds.length){toast("เลือกผู้ใช้และกลุ่มงาน");return}
-    try{for(const id of picked)await S.db.doc("members/"+id).set({status:"approved",depts:ds,approvedBy:S.myId,approvedAt:now()});toast("ให้สิทธิ์แล้ว")}catch(e){toast("ไม่สำเร็จ")}};
-  paintPeople(body);drawAccounts()}
+  const roleOf=id=>{const x=document.getElementById("rl_"+id);return x?x.value:undefined};
+  const upd=async(id,p,msg)=>{try{await PLK_HOST.updateAccount(id,p);toast(msg)}catch(e){toast(e.message||"ไม่สำเร็จ")}adminPeople(body);if(S.view==="admin")renderAdminTabsBadge()};
+  $("#pRef").onclick=()=>adminPeople(body);
+  body.querySelectorAll("[data-approve]").forEach(b=>b.onclick=()=>{const id=b.dataset.approve;const ds=checked(b.closest("tr"),"aDept");const r=roleOf(id);if(!ds.length&&(!r||r==="user")){toast("เลือกกลุ่มงานอย่างน้อย 1 กลุ่ม");return}
+    upd(id,{status:"active",depts:ds,...(r?{role:r}:{})},"อนุมัติแล้ว ผู้ใช้เข้าสู่ระบบได้ทันที")});
+  body.querySelectorAll("[data-reject]").forEach(b=>b.onclick=()=>{const id=b.dataset.reject;if(!b.dataset.armed){b.dataset.armed="1";b.textContent="ยืนยันไม่อนุมัติ";return}upd(id,{status:"rejected"},"บันทึกว่าไม่อนุมัติแล้ว")});
+  body.querySelectorAll("[data-msave]").forEach(b=>b.onclick=()=>{const id=b.dataset.msave;const r=roleOf(id);const tr=b.closest("tr");upd(id,{...(tr.querySelector(".mDept")?{depts:checked(tr,"mDept")}:{}),...(r?{role:r}:{})},"บันทึกแล้ว มีผลเมื่อผู้ใช้โหลดหน้าใหม่")});
+  body.querySelectorAll("[data-st]").forEach(b=>b.onclick=()=>{if(b.dataset.v==="disabled"&&!b.dataset.armed){b.dataset.armed="1";b.textContent="ยืนยันระงับ";return}upd(b.dataset.st,{status:b.dataset.v},b.dataset.v==="active"?"เปิดใช้งานแล้ว":"ระงับบัญชีแล้ว")});
+  body.querySelectorAll("[data-pw]").forEach(b=>b.onclick=()=>{const td=b.closest("td");td.innerHTML=`<input type="text" placeholder="รหัสผ่านใหม่ ≥ 8 ตัว" style="width:150px"> <button class="btn small primary">บันทึก</button>`;const i=td.querySelector("input");i.focus();td.querySelector("button").onclick=()=>upd(b.dataset.pw,{password:i.value},"ตั้งรหัสผ่านใหม่แล้ว แจ้งผู้ใช้ให้เปลี่ยนหลังเข้าสู่ระบบ")});
+  const aps=$("#apSave");if(aps)aps.onclick=async()=>{try{await S.db.doc("config/roles").set({adminPerms:checked(body,"apChk"),updatedBy:S.myId,updatedAt:new Date().toISOString()});toast("บันทึกสิทธิ์แอดมินแล้ว")}catch(e){toast("บันทึกไม่สำเร็จ")}}}
+function renderAdminTabsBadge(){const b=document.querySelector('[data-at="people"]');if(b)b.innerHTML="ผู้ใช้งานและสิทธิ์"+(S.pendingCount?` <span class="chip s-near">${S.pendingCount}</span>`:"")}
 
 function adminSettings(body){const st=S.settings;body.innerHTML=`<form class="panel" id="setForm"><div class="form">
   <label class="f"><span>ปีงบประมาณ</span><input type="number" id="sYear" value="${esc(st.year)}"></label>
@@ -735,27 +732,18 @@ function adminSettings(body){const st=S.settings;body.innerHTML=`<form class="pa
     try{await S.db.doc("settings/main").set(s);toast("บันทึกการตั้งค่าแล้ว")}catch(err){toast("บันทึกไม่สำเร็จ")}}}
 
 /* ---------- accounts / audit / backup (self-hosted) ---------- */
-async function drawAccounts(){const box=$("#acctBody");if(!box||!window.PLK_HOST)return;let list=[];try{list=await PLK_HOST.accounts()}catch(e){box.textContent="โหลดรายชื่อบัญชีไม่ได้";return}
-  box.innerHTML=`<div class="scroll"><table class="list"><thead><tr><th>ชื่อ</th><th>ชื่อผู้ใช้</th><th>บทบาท</th><th>สถานะ</th><th></th></tr></thead><tbody>${list.map(a=>`<tr data-acc="${esc(a.id)}"><td>${esc(a.name)}<div class="meta">${esc(a.email||"")}</div></td><td class="meta">${esc(a.username)}</td>
-    <td><select data-role="${esc(a.id)}"><option value="user" ${a.role!=="admin"?"selected":""}>ผู้ใช้</option><option value="admin" ${a.role==="admin"?"selected":""}>ผู้ดูแลระบบ</option></select></td>
-    <td>${a.status==="active"?'<span class="chip s-pass">ใช้งาน</span>':'<span class="chip s-fail">ปิดบัญชี</span>'}</td>
-    <td style="white-space:nowrap"><button class="btn small" data-st="${esc(a.id)}" data-v="${a.status==="active"?"disabled":"active"}">${a.status==="active"?"ปิดบัญชี":"เปิดบัญชี"}</button> ${PLK_HOST.mode==="server"?`<button class="btn small" data-pw="${esc(a.id)}">ตั้งรหัสผ่านใหม่</button>`:""}</td></tr>`).join("")}</tbody></table></div>
-    <p class="note">ผู้ดูแลระบบจัดการได้ทุกส่วน ผู้ใช้ทั่วไปบันทึกผลได้หลังได้รับอนุมัติกลุ่มงานด้านบน ต้องมีผู้ดูแลระบบอย่างน้อย 1 คนเสมอ</p>`;
-  const upd=async(id,p,msg)=>{try{await PLK_HOST.updateAccount(id,p);toast(msg);drawAccounts()}catch(e){toast(e.message||"ไม่สำเร็จ");drawAccounts()}};
-  box.querySelectorAll("[data-role]").forEach(s=>s.onchange=()=>upd(s.dataset.role,{role:s.value},"เปลี่ยนบทบาทแล้ว มีผลเมื่อผู้ใช้โหลดหน้าใหม่"));
-  box.querySelectorAll("[data-st]").forEach(b=>b.onclick=()=>upd(b.dataset.st,{status:b.dataset.v},"บันทึกแล้ว"));
-  box.querySelectorAll("[data-pw]").forEach(b=>b.onclick=()=>{const tr=b.closest("td");tr.innerHTML=`<input type="text" placeholder="รหัสผ่านใหม่ ≥ 8 ตัว" style="width:150px"> <button class="btn small primary">บันทึก</button>`;const i=tr.querySelector("input");i.focus();tr.querySelector("button").onclick=()=>upd(b.dataset.pw,{password:i.value},"ตั้งรหัสผ่านใหม่แล้ว แจ้งผู้ใช้ให้เปลี่ยนหลังเข้าสู่ระบบ")})}
 async function adminAudit(body){if(!window.PLK_HOST){body.innerHTML='<div class="panel empty">ใช้ได้เมื่อติดตั้งบนเซิร์ฟเวอร์</div>';return}
-  body.innerHTML=`<div class="panel"><h2>สำรองและกู้คืนข้อมูล</h2><p class="note" style="margin-top:0">ไฟล์สำรองเก็บตัวชี้วัด ผลงาน ข้อมูล HDC ผู้ใช้และสิทธิ์ทั้งหมด เก็บไว้ในที่ปลอดภัย เพราะมีข้อมูลบัญชีผู้ใช้</p>
-    <div class="bar"><button class="btn primary" id="bkBtn">ดาวน์โหลดไฟล์สำรอง (.json)</button><label class="btn" style="cursor:pointer">กู้คืนจากไฟล์สำรอง<input type="file" id="rsFile" accept=".json" hidden></label><span class="note" id="bkMsg"></span></div></div>
+  const sup=S.role==="super";
+  body.innerHTML=(sup?`<div class="panel"><h2>สำรองและกู้คืนข้อมูล</h2><p class="note" style="margin-top:0">ไฟล์สำรองเก็บตัวชี้วัด ผลงาน ข้อมูล HDC ผู้ใช้และสิทธิ์ทั้งหมด เก็บไว้ในที่ปลอดภัย เพราะมีข้อมูลบัญชีผู้ใช้</p>
+    <div class="bar"><button class="btn primary" id="bkBtn">ดาวน์โหลดไฟล์สำรอง (.json)</button><label class="btn" style="cursor:pointer">กู้คืนจากไฟล์สำรอง<input type="file" id="rsFile" accept=".json" hidden></label><span class="note" id="bkMsg"></span></div></div>`:"")+`
     <div class="panel" style="margin-top:16px"><h2>ประวัติการแก้ไขล่าสุด</h2><div id="audBox" class="meta">กำลังโหลด…</div></div>`;
-  $("#bkBtn").onclick=async()=>{try{const d=await PLK_HOST.backup();const blob=new Blob([JSON.stringify(d)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`plk-kpi-backup-${stamp()}.json`;document.body.appendChild(a);a.click();a.remove()}catch(e){toast("สำรองข้อมูลไม่สำเร็จ")}};
-  $("#rsFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;const m=$("#bkMsg");if(!m.dataset.armed){m.dataset.armed="1";m.innerHTML='ข้อมูลปัจจุบันจะถูกแทนที่ทั้งหมด <button class="btn small danger" id="rsGo">ยืนยันกู้คืน</button>';$("#rsGo").onclick=async()=>{try{await PLK_HOST.restore(JSON.parse(await f.text()));m.textContent="กู้คืนแล้ว";setTimeout(()=>location.reload(),800)}catch(x){m.textContent="กู้คืนไม่สำเร็จ: "+(x.message||"")}}}};
+  if(sup){$("#bkBtn").onclick=async()=>{try{const d=await PLK_HOST.backup();const blob=new Blob([JSON.stringify(d)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=`plk-kpi-backup-${stamp()}.json`;document.body.appendChild(a);a.click();a.remove()}catch(e){toast("สำรองข้อมูลไม่สำเร็จ")}};
+  $("#rsFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;const m=$("#bkMsg");if(!m.dataset.armed){m.dataset.armed="1";m.innerHTML='ข้อมูลปัจจุบันจะถูกแทนที่ทั้งหมด <button class="btn small danger" id="rsGo">ยืนยันกู้คืน</button>';$("#rsGo").onclick=async()=>{try{await PLK_HOST.restore(JSON.parse(await f.text()));m.textContent="กู้คืนแล้ว";setTimeout(()=>location.reload(),800)}catch(x){m.textContent="กู้คืนไม่สำเร็จ: "+(x.message||"")}}}}}
   let rows=[];try{rows=await PLK_HOST.audit(300)}catch(e){}
   const ids=[...new Set(rows.map(r=>r.by).filter(Boolean))];const ps=S.user?await S.user.profiles(ids):{};
-  const opT={set:"บันทึก",update:"แก้ไข",delete:"ลบ",login:"เข้าสู่ระบบ",register:"สมัครใช้งาน",password:"เปลี่ยนรหัสผ่าน",account:"แก้บัญชี",backup:"สำรองข้อมูล",restore:"กู้คืนข้อมูล"};
+  const opT={set:"บันทึก",update:"แก้ไข",delete:"ลบ",login:"เข้าสู่ระบบ",register:"ลงทะเบียน",password:"เปลี่ยนรหัสผ่าน",account:"แก้บัญชี",approve:"อนุมัติผู้ใช้",reject:"ไม่อนุมัติผู้ใช้",profile:"แก้ข้อมูลติดต่อ",backup:"สำรองข้อมูล",restore:"กู้คืนข้อมูล"};
   const what=p=>{const [c,id]=String(p||"").split("/");if(c==="results"||c==="hdc"){const [k,a,per,af]=(id||"").split("~");const K=S.byId[k];return `${c==="hdc"?"HDC ":"ผลงาน "}${K?K.code:k} · ${areaName(a)} · ${(S.settings.periods.find(x=>x.id===per)||{}).name||per||""}${af?" · "+affName(af):""}`}
-    if(c==="kpis"){const K=S.byId[id];return "ตัวชี้วัด "+(K?K.code+" "+K.name.slice(0,40):id)}return {members:"สิทธิ์ผู้ใช้",requests:"คำขอสิทธิ์",settings:"ตั้งค่า",accounts:"บัญชี"}[c]||p};
+    if(c==="kpis"){const K=S.byId[id];return "ตัวชี้วัด "+(K?K.code+" "+K.name.slice(0,40):id)}return {members:"สิทธิ์ผู้ใช้",requests:"คำขอสิทธิ์",settings:"ตั้งค่า",accounts:"บัญชี",config:"สิทธิ์แอดมิน"}[c]||p};
   $("#audBox").innerHTML=rows.length?`<div class="scroll" style="max-height:600px"><table class="list"><thead><tr><th>เวลา</th><th>ผู้ใช้</th><th>การทำงาน</th><th>รายการ</th></tr></thead><tbody>${rows.map(r=>`<tr><td class="meta" style="white-space:nowrap">${esc(fmtStamp(r.at))}</td><td>${esc((ps[r.by]&&ps[r.by].name)||r.by||"—")}</td><td>${esc(opT[r.op]||r.op)}</td><td class="meta">${esc(what(r.path))}</td></tr>`).join("")}</tbody></table></div>`:"ยังไม่มีประวัติ"}
 
 /* ---------- HDC import ---------- */
@@ -982,16 +970,14 @@ function subscribeResults(){if(!S.db)return;unsubRes&&unsubRes();unsubHdc&&unsub
     S.results=m;S.loadedR=true;if(!S.demoTouched){const real=Object.keys(m).length+Object.keys(S.hdc).length>0;S.demoOn=!real;if(S.demoOn&&!S.demo)S.demo=buildDemo()}render()},e=>{S.dbError="เชื่อมต่อฐานข้อมูลผลงานไม่ได้ ลองเปิดหน้านี้ใหม่";render()});
   unsubHdc=S.db.collection("hdc").where("period","==",per).onSnapshot(snap=>{if(per!==S.period)return;const m={};for(const d of snap.docs)if(d.exists)m[d.id]=d.data();S.hdc=m;
     if(!S.demoTouched&&Object.keys(m).length&&S.demoOn){S.demoOn=false}render()},()=>{})}
-function subscribeAccess(){if(!S.db||!S.myId)return;
-  S.db.collection("members").onSnapshot(snap=>{const m={};for(const d of snap.docs)if(d.exists)m[d.id]=d.data();S.members=m;S.member=m[S.myId]||null;render()},()=>{});
-  unsubReq&&unsubReq();
-  if(S.isAdmin)unsubReq=S.db.collection("requests").onSnapshot(snap=>{const m={};for(const d of snap.docs)if(d.exists)m[d.id]={uid:d.id,...d.data()};S.requests=m;S.myReq=m[S.myId]||null;render()},()=>{});
-  else unsubReq=S.db.doc("requests/"+S.myId).onSnapshot(s=>{S.myReq=s.exists?s.data():null;render()},()=>{})}
+async function subscribeAccess(){if(!S.myId||!can("users"))return;await loadAccounts();if(S.view==="admin")renderAdminTabsBadge()}
 async function boot(){
   document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{if(S.view==="entry"&&S.entryDirty&&t.dataset.view!=="entry"){confirmLeave();return}setView(t.dataset.view);try{history.replaceState(null,"","#"+t.dataset.view)}catch(e){}});
   const [db,user,dl]=await Promise.all([claude.use("db"),claude.use("user"),claude.use("downloads")]);S.db=db;S.user=user;S.dl=dl;
-  if(user){const [me,adm,cw]=await Promise.all([user.me(),user.canEdit(),user.can("data.write")]);S.myId=me.id;S.isAdmin=adm||me.isOwner;S.canWrite=cw;
-    $("#who").innerHTML=(me.id?`<img alt="" src="${esc(me.avatarUrl)}"><span class="pn"></span><span class="role" id="roleChip">${S.isAdmin?"ผู้ดูแลระบบ":"ผู้ใช้"}</span>`:"")+(window.PLK_AUTH?PLK_AUTH.button(me):"");const pn=$("#who .pn");if(pn)pn.textContent=me.name||"";}
+  if(user){const [me,adm,cw]=await Promise.all([user.me(),user.canEdit(),user.can("data.write")]);S.myId=me.id;S.canWrite=cw;
+    const hm=window.PLK_HOST&&me.id?await PLK_HOST.me():null;S.me=hm;S.role=hm?hm.role:null;S.perms=hm?(hm.perms||[]):[];
+    S.member=hm&&hm.status==="active"?{status:"approved",depts:hm.depts||[]}:null;S.isAdmin=adminTabs().length>0;
+    $("#who").innerHTML=(me.id?`<img alt="" src="${esc(me.avatarUrl)}"><span class="pn"></span><span class="role" id="roleChip">${ROLE_T[S.role]||"ผู้ใช้"}</span>`:"")+(window.PLK_AUTH?PLK_AUTH.button(me):"");const pn=$("#who .pn");if(pn)pn.textContent=me.name||"";}
   if(!db){S.dbError="เข้าสู่ระบบเพื่อดูข้อมูลตัวชี้วัด";S.loadedK=true;render();return}
   db.doc("settings/main").onSnapshot(s=>{S.settings=s.exists?Object.assign({},DEFAULT_SETTINGS,s.data()):DEFAULT_SETTINGS;if(!S.period){S.period=S.settings.currentPeriod||"r1";subscribeResults()}S.demo=null;if(S.demoOn)S.demo=buildDemo();render()},()=>{});
   db.collection("kpis").onSnapshot(snap=>{indexKpis(snap.docs.filter(d=>d.exists).map(d=>({id:d.id,...d.data()})));S.loadedK=true;S.demo=null;if(S.demoOn)S.demo=buildDemo();

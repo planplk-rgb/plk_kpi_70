@@ -6,17 +6,18 @@
 const path = require("node:path");
 const fs = require("node:fs");
 
+const EXTRA_COLS = { position: "VARCHAR(200)", phone: "VARCHAR(40)", depts: "TEXT", note: "VARCHAR(500)", approved_by: "VARCHAR(64)", approved_at: "VARCHAR(32)" };
 const SCHEMA = {
   sqlite: [
     `CREATE TABLE IF NOT EXISTS kpi_docs(path TEXT PRIMARY KEY, coll TEXT NOT NULL, data TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1, updated_at TEXT, updated_by TEXT)`,
     `CREATE INDEX IF NOT EXISTS kpi_docs_coll ON kpi_docs(coll)`,
-    `CREATE TABLE IF NOT EXISTS kpi_accounts(id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, name TEXT, email TEXT, role TEXT NOT NULL DEFAULT 'user', status TEXT NOT NULL DEFAULT 'active', salt TEXT NOT NULL, hash TEXT NOT NULL, created_at TEXT)`,
+    `CREATE TABLE IF NOT EXISTS kpi_accounts(id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, name TEXT, email TEXT, role TEXT NOT NULL DEFAULT 'user', status TEXT NOT NULL DEFAULT 'active', salt TEXT NOT NULL, hash TEXT NOT NULL, created_at TEXT, position TEXT, phone TEXT, depts TEXT, note TEXT, approved_by TEXT, approved_at TEXT)`,
     `CREATE TABLE IF NOT EXISTS kpi_sessions(token TEXT PRIMARY KEY, account_id TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS kpi_audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, by_id TEXT, op TEXT, path TEXT, data TEXT)`,
   ],
   mysql: [
     `CREATE TABLE IF NOT EXISTS kpi_docs(path VARCHAR(255) NOT NULL PRIMARY KEY, coll VARCHAR(64) NOT NULL, data LONGTEXT NOT NULL, version INT NOT NULL DEFAULT 1, updated_at VARCHAR(32), updated_by VARCHAR(64), INDEX kpi_docs_coll(coll)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
-    `CREATE TABLE IF NOT EXISTS kpi_accounts(id VARCHAR(64) NOT NULL PRIMARY KEY, username VARCHAR(64) NOT NULL UNIQUE, name VARCHAR(200), email VARCHAR(200), role VARCHAR(16) NOT NULL DEFAULT 'user', status VARCHAR(16) NOT NULL DEFAULT 'active', salt VARCHAR(64) NOT NULL, hash VARCHAR(256) NOT NULL, created_at VARCHAR(32)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    `CREATE TABLE IF NOT EXISTS kpi_accounts(id VARCHAR(64) NOT NULL PRIMARY KEY, username VARCHAR(64) NOT NULL UNIQUE, name VARCHAR(200), email VARCHAR(200), role VARCHAR(16) NOT NULL DEFAULT 'user', status VARCHAR(16) NOT NULL DEFAULT 'active', salt VARCHAR(64) NOT NULL, hash VARCHAR(256) NOT NULL, created_at VARCHAR(32), position VARCHAR(200), phone VARCHAR(40), depts TEXT, note VARCHAR(500), approved_by VARCHAR(64), approved_at VARCHAR(32)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     `CREATE TABLE IF NOT EXISTS kpi_sessions(token VARCHAR(64) NOT NULL PRIMARY KEY, account_id VARCHAR(64) NOT NULL, expires_at BIGINT NOT NULL, INDEX kpi_sessions_acc(account_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
     `CREATE TABLE IF NOT EXISTS kpi_audit(id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY, at VARCHAR(32), by_id VARCHAR(64), op VARCHAR(32), path VARCHAR(255), data MEDIUMTEXT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
   ],
@@ -69,8 +70,18 @@ async function mysqlDriver(env) {
 async function open(env, dataDir) {
   const client = (env.DB_CLIENT || "sqlite").toLowerCase();
   const d = client === "mysql" || client === "mariadb" ? await mysqlDriver(env) : await sqliteDriver(dataDir);
-  if (env.DB_SKIP_SCHEMA !== "1") for (const s of SCHEMA[d.kind]) await d.run(s);
+  if (env.DB_SKIP_SCHEMA !== "1") {
+    for (const s of SCHEMA[d.kind]) await d.run(s);
+    // columns added after the first release: add them to existing tables
+    const have = d.kind === "sqlite" ? (await d.all("PRAGMA table_info(kpi_accounts)")).map((c) => c.name)
+      : (await d.all("SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='kpi_accounts'")).map((c) => c.name);
+    for (const [c, t] of Object.entries(EXTRA_COLS)) if (!have.includes(c)) await d.run(`ALTER TABLE kpi_accounts ADD COLUMN ${c} ${d.kind === "sqlite" ? "TEXT" : t}`);
+  }
   const J = (r) => (r ? JSON.parse(r.data) : null);
+  const A = (a) => { if (!a) return null; let dp = []; try { dp = JSON.parse(a.depts || "[]"); } catch (e) {} return { ...a, depts: Array.isArray(dp) ? dp : [] }; };
+  const ACOLS = ["id", "username", "name", "email", "role", "status", "salt", "hash", "created_at", "position", "phone", "depts", "note", "approved_by", "approved_at"];
+  const aVals = (a, now) => ACOLS.map((c) => (c === "depts" ? JSON.stringify(a.depts || []) : c === "created_at" ? a.created_at || now : a[c] == null ? (c === "email" ? "" : null) : a[c]));
+  const aIns = `INSERT INTO kpi_accounts(${ACOLS.join(",")}) VALUES(${ACOLS.map(() => "?").join(",")})`;
   return {
     kind: d.kind, where: d.where, close: d.close,
     /* documents */
@@ -81,15 +92,17 @@ async function open(env, dataDir) {
     async deleteDoc(p) { await d.run("DELETE FROM kpi_docs WHERE path=?", [p]); },
     async allDocs() { return (await d.all("SELECT path, data FROM kpi_docs")).map((r) => ({ path: r.path, data: J(r) })); },
     /* accounts */
-    async accountByUsername(u) { return (await d.all("SELECT * FROM kpi_accounts WHERE username=?", [u]))[0] || null; },
-    async accountById(id) { return (await d.all("SELECT * FROM kpi_accounts WHERE id=?", [id]))[0] || null; },
-    async insertAccount(a) { await d.run("INSERT INTO kpi_accounts(id,username,name,email,role,status,salt,hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)", [a.id, a.username, a.name, a.email || "", a.role, a.status, a.salt, a.hash, a.created_at]); },
-    async updateAccount(id, fields) { const k = Object.keys(fields); if (!k.length) return; await d.run(`UPDATE kpi_accounts SET ${k.map((x) => x + "=?").join(", ")} WHERE id=?`, [...k.map((x) => fields[x]), id]); },
-    async countActiveAdmins() { return Number((await d.all("SELECT COUNT(*) AS n FROM kpi_accounts WHERE role='admin' AND status='active'"))[0].n); },
-    async listAccounts() { return d.all("SELECT id, username, name, email, role, status, created_at FROM kpi_accounts ORDER BY created_at"); },
+    async accountByUsername(u) { return A((await d.all("SELECT * FROM kpi_accounts WHERE username=?", [u]))[0]); },
+    async accountByEmail(e) { return A((await d.all("SELECT * FROM kpi_accounts WHERE LOWER(email)=? AND email<>''", [e]))[0]); },
+    async accountById(id) { return A((await d.all("SELECT * FROM kpi_accounts WHERE id=?", [id]))[0]); },
+    async insertAccount(a) { await d.run(aIns, aVals(a)); },
+    async updateAccount(id, fields) { const k = Object.keys(fields).filter((x) => ACOLS.includes(x) && x !== "id"); if (!k.length) return; await d.run(`UPDATE kpi_accounts SET ${k.map((x) => x + "=?").join(", ")} WHERE id=?`, [...k.map((x) => (x === "depts" ? JSON.stringify(fields[x] || []) : fields[x])), id]); },
+    async countActive(role) { return Number((await d.all("SELECT COUNT(*) AS n FROM kpi_accounts WHERE role=? AND status='active'", [role]))[0].n); },
+    async promoteLegacyAdmins() { await d.run("UPDATE kpi_accounts SET role='super' WHERE role='admin'"); },
+    async listAccounts() { return (await d.all("SELECT id, username, name, email, role, status, created_at, position, phone, depts, note, approved_by, approved_at FROM kpi_accounts ORDER BY created_at")).map(A); },
     async searchAccounts(q) { const s = "%" + q + "%"; return d.all("SELECT id, name, email FROM kpi_accounts WHERE status='active' AND (LOWER(name) LIKE ? OR username LIKE ? OR LOWER(email) LIKE ?) ORDER BY name LIMIT 8", [s, s, s]); },
     async accountNames(ids) { if (!ids.length) return []; return d.all(`SELECT id, name FROM kpi_accounts WHERE id IN (${ids.map(() => "?").join(",")})`, ids); },
-    async exportAccounts() { return d.all("SELECT * FROM kpi_accounts"); },
+    async exportAccounts() { return (await d.all("SELECT * FROM kpi_accounts")).map(A); },
     /* sessions */
     async addSession(token, accountId, exp) { await d.run("INSERT INTO kpi_sessions(token,account_id,expires_at) VALUES(?,?,?)", [token, accountId, exp]); },
     async session(token) { const r = (await d.all("SELECT account_id, expires_at FROM kpi_sessions WHERE token=?", [token]))[0]; return r ? { account_id: r.account_id, expires_at: Number(r.expires_at) } : null; },
@@ -106,7 +119,7 @@ async function open(env, dataDir) {
         for (const [p, data] of Object.entries(docs)) await t.run("INSERT INTO kpi_docs(path,coll,data,version,updated_at,updated_by) VALUES(?,?,?,1,?,?)", [p, p.split("/")[0], JSON.stringify(data), now, by || null]);
         if (accounts) {
           await t.run("DELETE FROM kpi_accounts");
-          for (const a of accounts) await t.run("INSERT INTO kpi_accounts(id,username,name,email,role,status,salt,hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)", [a.id, a.username, a.name, a.email || "", a.role, a.status, a.salt, a.hash, a.created_at || now]);
+          for (const a of accounts) { let dp = a.depts; if (typeof dp === "string") { try { dp = JSON.parse(dp); } catch (e) { dp = []; } } await t.run(aIns, aVals({ ...a, depts: dp || [] }, now)); }
         }
       });
     },
@@ -114,4 +127,4 @@ async function open(env, dataDir) {
   };
 }
 
-module.exports = { open, SCHEMA };
+module.exports = { open, SCHEMA, EXTRA_COLS };
