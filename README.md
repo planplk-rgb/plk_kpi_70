@@ -76,6 +76,19 @@ docker compose -f docker-compose.sqlite.yml up -d --build
 
 ข้อมูลอยู่ที่ `./data/plk-kpi.db` ไฟล์เดียว
 
+### Windows + CAMPP (MySQL ของ CAMPP)
+
+ใช้เมื่อเครื่อง host เป็น Windows ที่ติดตั้ง CAMPP ไว้ CAMPP ให้ MySQL 8.4 (พอร์ต 3307) ส่วนตัวระบบรันด้วย Node.js แยกต่างหาก ไม่ใช้ Caddy/PHP ของ CAMPP
+
+1. CAMPP → Services → เปิด MySQL (และ Caddy + PHP-FPM ถ้าจะใช้ phpMyAdmin)
+2. เปิดไฟล์ `server/schema.mysql.sql` แก้รหัสผ่านในบรรทัด `CREATE USER` แล้วนำเข้าที่ phpMyAdmin (`http://127.0.0.1:8080/phpmyadmin` → Import) หรือ Adminer
+3. ติดตั้ง Node.js 24 LTS (Windows Installer .msi) จาก nodejs.org
+4. แตกไฟล์ระบบไว้ เช่น `C:\plk-kpi` เปิด `windows\start-plk-kpi.bat` ด้วย Notepad แก้ `DB_PASSWORD` ให้ตรงกับขั้นที่ 2 และตั้ง `ADMIN_PASSWORD` แล้วดับเบิลคลิกเพื่อเริ่มระบบ (ครั้งแรกจะติดตั้งแพ็กเกจเอง ต้องต่ออินเทอร์เน็ต)
+5. เปิด `http://localhost:8090` บนเครื่อง host เครื่องอื่นในเครือข่ายเปิด `http://<IP ของเครื่อง host>:8090` หลังรัน `windows\open-firewall.bat` แบบ Run as administrator
+6. ให้ระบบเริ่มเองเมื่อเปิดเครื่อง: Task Scheduler → Create Task → Trigger “At startup” → Action เรียก `start-plk-kpi.bat` และตั้งให้ CAMPP เริ่ม MySQL อัตโนมัติด้วย (ระบบใช้งานไม่ได้ถ้า MySQL ของ CAMPP ไม่ทำงาน)
+
+ข้อควรรู้: CAMPP เป็นชุดเครื่องมือสำหรับพัฒนาบนเครื่อง (local dev stack) ถ้าใช้เป็นเซิร์ฟเวอร์จริงระยะยาว ควรให้ MySQL ทำงานเป็น Windows Service ที่เริ่มเองโดยไม่ต้องมีคนล็อกอิน และตั้งสำรองฐานข้อมูล (`mysqldump`) ทุกคืน
+
 ### ไม่ใช้ Docker
 
 ต้องมี Node.js 22.13 ขึ้นไป รัน `npm ci --omit=dev` ครั้งแรก แล้ว
