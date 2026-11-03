@@ -84,6 +84,8 @@ docker compose -f docker-compose.sqlite.yml up -d --build
 2. เปิดไฟล์ `server/schema.mysql.sql` แก้รหัสผ่านในบรรทัด `CREATE USER` แล้วนำเข้าที่ phpMyAdmin (`http://127.0.0.1:8080/phpmyadmin` → Import)
 3. ติดตั้ง Node.js 24 LTS (Windows Installer .msi) จาก nodejs.org
 4. แตกไฟล์ zip ไว้ที่ `C:\` (ได้ `C:\plk-kpi`) ดับเบิลคลิก `windows\start-plk-kpi.bat` ครั้งแรกระบบจะสร้าง `windows\settings.bat` และเปิด Notepad ให้ตั้งรหัสผ่านฐานข้อมูลและผู้ดูแลระบบ บันทึกแล้วดับเบิลคลิกอีกครั้ง (ครั้งแรกติดตั้งแพ็กเกจเอง ต้องต่ออินเทอร์เน็ต)
+   ถ้าผู้ใช้ฐานข้อมูลมีสิทธิ์สร้างฐานข้อมูล (เช่น root บนเครื่องทดสอบ) ข้ามขั้นที่ 2 ได้ ระบบสร้างฐานข้อมูลและตารางเอง
+   ย้ายข้อมูลเดิมจากเวอร์ชัน claude.ai: ดับเบิลคลิก `windows\migrate-data.bat` ครั้งเดียวก่อนเริ่มระบบ (นำเข้า `migrate\plk-kpi-migrate-20261028.json` ถ้าฐานข้อมูลมีผลงานอยู่แล้วจะไม่ทับ) หรือใช้ `node scripts/import-backup.js <ไฟล์สำรอง.json>` กับไฟล์สำรองใดก็ได้
 5. เปิด `http://localhost:8090` เครื่องอื่นในเครือข่ายใช้ `http://<IP เครื่อง>:8090` หลังรัน `windows\open-firewall.bat` แบบ Run as administrator
 
 `windows\settings.bat` เก็บค่าของแต่ละเครื่อง (รหัสผ่าน พอร์ต และ `PLK_ENV=TEST` หรือ `PRODUCTION` ที่แสดงบนหัวหน้าต่าง) ไฟล์นี้ไม่อยู่ใน zip และไม่ถูกเขียนทับเมื่ออัปเดต

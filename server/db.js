@@ -48,6 +48,13 @@ async function mysqlDriver(env) {
     timezone: "Z", supportBigNumbers: true, bigNumberStrings: false,
     ssl: env.DB_SSL === "1" ? { rejectUnauthorized: env.DB_SSL_VERIFY !== "0" } : undefined,
   };
+  // create the database when it does not exist yet and this account may do so (e.g. root on a test machine)
+  if (env.DB_SKIP_SCHEMA !== "1" && /^[A-Za-z0-9_]{1,64}$/.test(cfg.database)) {
+    try {
+      const c = await mysql.createConnection({ ...cfg, database: undefined, connectionLimit: undefined, waitForConnections: undefined });
+      await c.query(`CREATE DATABASE IF NOT EXISTS \`${cfg.database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`); await c.end();
+    } catch (e) { /* no CREATE privilege or server not up yet: the connect loop below reports it */ }
+  }
   const pool = mysql.createPool(cfg);
   const wrap = (c) => ({ all: async (sql, p) => (await c.query(sql, p || []))[0], run: async (sql, p) => { await c.query(sql, p || []); } });
   const base = wrap(pool);
