@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 rem Update this installation from a newer plk-kpi-2570.zip.
-rem Keeps windows\settings.bat, node_modules and the database untouched.
+rem Keeps .env, node_modules and the database untouched.
 rem BEFORE running: stop the PLK KPI window, and download a backup (.json)
 rem from Admin > History and backup.
 cd /d "%~dp0.."
@@ -16,7 +16,7 @@ set "SRC=%TMP_DIR%\plk-kpi"
 if not exist "%SRC%\server\server.js" (echo [PLK KPI] This zip does not look like PLK KPI & goto :end)
 for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "(Get-Content -Raw '%SRC%\package.json' | ConvertFrom-Json).version"`) do set "NEWVER=%%v"
 echo [PLK KPI] Updating to version %NEWVER% ...
-robocopy "%SRC%" "%CD%" /E /XD node_modules data .git /XF settings.bat /NFL /NDL /NJH /NJS >nul
+robocopy "%SRC%" "%CD%" /E /XD node_modules data .git /XF .env settings.bat /NFL /NDL /NJH /NJS >nul
 if %errorlevel% GEQ 8 (echo [PLK KPI] Copy failed & goto :end)
 rmdir /s /q "%TMP_DIR%"
 echo [PLK KPI] Updated to %NEWVER%. Start the system again with windows\start-plk-kpi.bat

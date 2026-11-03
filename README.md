@@ -83,12 +83,12 @@ docker compose -f docker-compose.sqlite.yml up -d --build
 1. CAMPP → Services → Start all
 2. เปิดไฟล์ `server/schema.mysql.sql` แก้รหัสผ่านในบรรทัด `CREATE USER` แล้วนำเข้าที่ phpMyAdmin (`http://127.0.0.1:8080/phpmyadmin` → Import)
 3. ติดตั้ง Node.js 24 LTS (Windows Installer .msi) จาก nodejs.org
-4. แตกไฟล์ zip ไว้ที่ `C:\` (ได้ `C:\plk-kpi`) ดับเบิลคลิก `windows\start-plk-kpi.bat` ครั้งแรกระบบจะสร้าง `windows\settings.bat` และเปิด Notepad ให้ตั้งรหัสผ่านฐานข้อมูลและผู้ดูแลระบบ บันทึกแล้วดับเบิลคลิกอีกครั้ง (ครั้งแรกติดตั้งแพ็กเกจเอง ต้องต่ออินเทอร์เน็ต)
+4. แตกไฟล์ zip ไว้ที่ `C:\` (ได้ `C:\plk-kpi`) ดับเบิลคลิก `windows\start-plk-kpi.bat` ครั้งแรกระบบจะสร้าง `.env` (คัดลอกจาก `.env.example`) และเปิด Notepad ให้ตั้งรหัสผ่านฐานข้อมูลและผู้ดูแลระบบ บันทึกแล้วดับเบิลคลิกอีกครั้ง (ครั้งแรกติดตั้งแพ็กเกจเอง ต้องต่ออินเทอร์เน็ต)
    ถ้าผู้ใช้ฐานข้อมูลมีสิทธิ์สร้างฐานข้อมูล (เช่น root บนเครื่องทดสอบ) ข้ามขั้นที่ 2 ได้ ระบบสร้างฐานข้อมูลและตารางเอง
    ย้ายข้อมูลเดิมจากเวอร์ชัน claude.ai: ดับเบิลคลิก `windows\migrate-data.bat` ครั้งเดียวก่อนเริ่มระบบ (นำเข้า `migrate\plk-kpi-migrate-20261028.json` ถ้าฐานข้อมูลมีผลงานอยู่แล้วจะไม่ทับ) หรือใช้ `node scripts/import-backup.js <ไฟล์สำรอง.json>` กับไฟล์สำรองใดก็ได้
 5. เปิด `http://localhost:8090` เครื่องอื่นในเครือข่ายใช้ `http://<IP เครื่อง>:8090` หลังรัน `windows\open-firewall.bat` แบบ Run as administrator
 
-`windows\settings.bat` เก็บค่าของแต่ละเครื่อง (รหัสผ่าน พอร์ต และ `PLK_ENV=TEST` หรือ `PRODUCTION` ที่แสดงบนหัวหน้าต่าง) ไฟล์นี้ไม่อยู่ใน zip และไม่ถูกเขียนทับเมื่ออัปเดต
+`.env` ในโฟลเดอร์โปรแกรมเก็บค่าของแต่ละเครื่อง (รหัสผ่าน พอร์ต และ `PLK_ENV=TEST` หรือ `PRODUCTION` ที่แสดงบนหัวหน้าต่าง) ไฟล์นี้ไม่อยู่ใน zip และไม่ถูกเขียนทับเมื่ออัปเดต เครื่องที่เคยใช้รุ่นก่อน 1.3.0 ซึ่งเก็บค่าใน `windows\settings.bat` ระบบย้ายค่าไป `.env` ให้เองเมื่อรัน `start-plk-kpi.bat` ครั้งแรกหลังอัปเดต จากนั้นลบ `settings.bat` ได้
 
 ## ลำดับงาน: เครื่องทดสอบ → เซิร์ฟเวอร์จริง
 
@@ -96,7 +96,7 @@ docker compose -f docker-compose.sqlite.yml up -d --build
 
 **อัปเดตโปรแกรม (ทั้งเครื่องทดสอบและเซิร์ฟเวอร์)**
 1. ผู้ดูแลระบบ → ประวัติและสำรองข้อมูล → ดาวน์โหลดไฟล์สำรอง (.json)
-2. ปิดหน้าต่าง PLK KPI แล้วรัน `windows\update-plk-kpi.bat` ลากไฟล์ zip รุ่นใหม่ใส่หน้าต่าง กด Enter (คงค่า `settings.bat` แพ็กเกจ และฐานข้อมูลไว้)
+2. ปิดหน้าต่าง PLK KPI แล้วรัน `windows\update-plk-kpi.bat` ลากไฟล์ zip รุ่นใหม่ใส่หน้าต่าง กด Enter (คงค่า `.env` แพ็กเกจ และฐานข้อมูลไว้)
 3. รัน `windows\start-plk-kpi.bat` อีกครั้ง ระบบติดตั้งแพ็กเกจใหม่และปรับโครงสร้างตารางให้เองถ้าจำเป็น
 4. ทดสอบตามรายการด้านล่างบนเครื่องทดสอบ ผ่านแล้วจึงทำขั้นที่ 1–3 บนเซิร์ฟเวอร์ (ถ้าเซิร์ฟเวอร์ใช้ Docker ใช้ `docker compose up -d --build` แทนขั้นที่ 2–3)
 
@@ -117,15 +117,17 @@ docker compose -f docker-compose.sqlite.yml up -d --build
 
 ### ไม่ใช้ Docker
 
-ต้องมี Node.js 22.13 ขึ้นไป รัน `npm ci --omit=dev` ครั้งแรก แล้ว
+ต้องมี Node.js 22.13 ขึ้นไป รัน `npm ci --omit=dev` ครั้งแรก คัดลอก `.env.example` เป็น `.env` แก้ค่าให้ตรงกับเครื่อง แล้วรัน
 
 ```bash
-DB_CLIENT=mysql DB_HOST=10.0.0.10 DB_USER=plk_kpi DB_PASSWORD='...' DB_NAME=plk_kpi ADMIN_PASSWORD='...' npm start
+npm start
 ```
 
 ให้ทำงานตลอดเวลาด้วย systemd หรือ pm2
 
 ### ค่าตั้งค่า (environment variables)
+
+ใส่ในไฟล์ `.env` ที่โฟลเดอร์โปรแกรม หรือตั้งเป็น environment variable ซึ่งมีผลเหนือค่าใน `.env` (Docker ตั้งที่ `environment:` ในไฟล์ docker compose)
 
 | ตัวแปร | ค่าเริ่มต้น | ความหมาย |
 |---|---|---|
@@ -213,6 +215,7 @@ public/            หน้าเว็บ (ใช้ทั้งเซิร�
 server/server.js   เซิร์ฟเวอร์ (Node.js 22+)
 server/db.js       ชั้นฐานข้อมูล: SQLite หรือ MySQL/MariaDB
 server/schema.mysql.sql  สคริปต์สร้างฐานข้อมูล ตาราง และผู้ใช้สำหรับ DBA
+.env.example       ตัวอย่างค่าตั้งค่า คัดลอกเป็น .env ของแต่ละเครื่อง (.env ไม่อยู่ใน git)
 docs/              เวอร์ชันทดลองสำหรับ GitHub Pages (สร้างใหม่ด้วย npm run build:demo)
 ```
 

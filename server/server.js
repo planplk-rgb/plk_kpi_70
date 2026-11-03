@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* PLK KPI — self-hosted server (Node.js 22.13+).
    Database: SQLite file (default) or the organisation's central MySQL/MariaDB — see server/db.js and README.
-   Environment:
+   Environment (or .env in the project folder, see .env.example):
      PORT=8080                 port to listen on
      DB_CLIENT=sqlite|mysql    which database to use (default sqlite)
      DATA_DIR=./data           SQLite only: where plk-kpi.db is kept
@@ -23,6 +23,8 @@ const DB = require("./db.js");
 
 const ROOT = path.resolve(__dirname, "..");
 const PUBLIC = path.join(ROOT, "public");
+// this machine's settings; variables already set in the environment take precedence over .env
+try { process.loadEnvFile(path.join(ROOT, ".env")); } catch (e) { if (e.code !== "ENOENT") throw e; }
 const ENV = process.env;
 const PORT = +(ENV.PORT || 8080);
 const DATA_DIR = path.resolve(ENV.DATA_DIR || path.join(ROOT, "data"));

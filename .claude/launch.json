@@ -5,7 +5,6 @@
       "name": "plk-kpi",
       "runtimeExecutable": "node",
       "runtimeArgs": ["--disable-warning=ExperimentalWarning", "server/server.js"],
-      "env": { "PORT": "8090", "DB_CLIENT": "sqlite" },
       "port": 8090
     }
   ]

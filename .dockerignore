@@ -3,3 +3,4 @@ mysql-test-data
 docs
 .git
 node_modules
+.env
