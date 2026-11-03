@@ -5,3 +5,4 @@ mysql-test-data/
 *.db-shm
 node_modules/
 .DS_Store
+windows/settings.bat

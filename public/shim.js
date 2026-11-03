@@ -63,7 +63,7 @@
       accounts: () => j("api/accounts"),
       updateAccount: (id, patch) => j("api/accounts/" + encodeURIComponent(id), { method: "POST", body: JSON.stringify(patch) }),
       audit: (n) => j("api/audit?limit=" + (n || 200)),
-      backup: () => j("api/backup"),
+      backup: (scope) => j("api/backup" + (scope ? "?scope=" + scope : "")),
       restore: (data) => j("api/restore", { method: "POST", body: JSON.stringify(data) }),
     };
   }
@@ -135,8 +135,8 @@
       saveProfile: w(async (b) => { const u = me(); if (!u) throw err("invalid_argument", "login required"); const a = st.accounts.find((x) => x.id === u.id); const chk = R.checkRegistration({ ...a, ...b, password: "xxxxxxxx", depts: ["-"] }); if (!chk.ok) throw err("invalid_argument", chk.reason); Object.assign(a, { name: chk.fields.name, position: chk.fields.position, phone: chk.fields.phone, email: chk.fields.email }); save(); return { ok: true }; }),
       changePassword: async () => { throw err("invalid_argument", "โหมดทดลองไม่มีรหัสผ่าน ใช้ช่อง “บทบาท” สลับผู้ใช้"); },
       audit: w(async () => { if (!R.can(me(), "audit")) throw err("invalid_argument", "ไม่มีสิทธิ์ดูประวัติ"); return st.audit; }),
-      backup: w(async () => { if (!R.isSuper(me())) throw err("invalid_argument", "เฉพาะผู้ดูแลระบบ"); return { version: 1, docs: st.docs }; }),
-      restore: w(async (data) => { if (!R.isSuper(me())) throw err("invalid_argument", "เฉพาะผู้ดูแลระบบ"); if (!data || !data.docs) throw err("invalid_argument", "bad backup"); st.docs = data.docs; save(); listeners.forEach((f) => f("*")); return { ok: true }; }),
+      backup: w(async (scope) => { if (!R.isSuper(me())) throw err("invalid_argument", "เฉพาะผู้ดูแลระบบ"); const docs = scope === "config" ? Object.fromEntries(Object.entries(st.docs).filter(([p]) => ["kpis", "settings", "config"].includes(p.split("/")[0]))) : st.docs; return { version: 1, scope: scope || "full", docs }; }),
+      restore: w(async (data) => { if (!R.isSuper(me())) throw err("invalid_argument", "เฉพาะผู้ดูแลระบบ"); if (!data || !data.docs) throw err("invalid_argument", "bad backup"); st.docs = data.scope === "config" ? { ...Object.fromEntries(Object.entries(st.docs).filter(([p]) => !["kpis", "settings", "config"].includes(p.split("/")[0]))), ...data.docs } : data.docs; save(); listeners.forEach((f) => f("*")); return { ok: true }; }),
     };
   }
 
@@ -218,7 +218,7 @@
     /** The signed-in account with role, status, depts and effective perms (null for a visitor). */
     me: async () => (await session()).user || null,
     accounts: () => B.accounts(), updateAccount: (id, p) => B.updateAccount(id, p),
-    audit: (n) => B.audit(n), backup: () => B.backup(), restore: (d) => B.restore(d),
+    audit: (n) => B.audit(n), backup: (scope) => B.backup(scope), restore: (d) => B.restore(d),
   };
 
   /* ================= login / role UI ================= */

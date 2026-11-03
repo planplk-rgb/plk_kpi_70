@@ -211,15 +211,22 @@ async function api(req, res, url, user) {
   if (p === "audit") { if (!Rules.can(user, "audit")) return deny(res, "ไม่มีสิทธิ์ดูประวัติ"); return send(res, 200, await db.auditList(+(url.searchParams.get("limit") || 200))); }
   if (!Rules.isSuper(user)) return deny(res, "เฉพาะผู้ดูแลระบบ");
   if (p === "backup") {
-    const docs = {}; for (const r of await db.allDocs()) docs[r.path] = r.data;
-    audit(user.id, "backup", "*"); return send(res, 200, { version: 1, exportedAt: now(), db: db.kind, docs, accounts: await db.exportAccounts() });
+    // scope=config: KPIs, settings and role settings only (no results, HDC data or accounts) — for moving a tested setup to the production server
+    const cfgOnly = url.searchParams.get("scope") === "config"; const CFG_COLLS = ["kpis", "settings", "config"];
+    const docs = {}; for (const r of await db.allDocs()) if (!cfgOnly || CFG_COLLS.includes(r.path.split("/")[0])) docs[r.path] = r.data;
+    audit(user.id, "backup", cfgOnly ? "config" : "*");
+    return send(res, 200, { version: 1, scope: cfgOnly ? "config" : "full", exportedAt: now(), db: db.kind, docs, ...(cfgOnly ? {} : { accounts: await db.exportAccounts() }) });
   }
   if (p === "restore" && req.method === "POST") {
     const b = await readBody(req, 200e6); if (!b || typeof b.docs !== "object") return deny(res, "bad backup", 400);
     try { for (const dp of Object.keys(b.docs)) { Rules.split(dp); if (dp.length > 255) throw new Error("path too long: " + dp); } } catch (e) { return deny(res, "restore failed: " + e.message, 400); }
     const accts = Array.isArray(b.accounts) && b.accounts.some((a) => (a.role === "super" || a.role === "admin") && a.status === "active")
       ? b.accounts.map((a) => (b.accounts.some((x) => x.role === "super") || a.role !== "admin" ? a : { ...a, role: "super" })) : null;
-    try { await db.replaceAll(b.docs, accts, user.id, now()); } catch (e) { return deny(res, "restore failed: " + e.message, 400); }
+    if (b.scope === "config") { // keep results, HDC data and accounts already on this server; replace KPIs and settings only
+      const keep = {}; for (const r of await db.allDocs()) if (!["kpis", "settings", "config"].includes(r.path.split("/")[0])) keep[r.path] = r.data;
+      b.docs = { ...keep, ...b.docs };
+    }
+    try { await db.replaceAll(b.docs, b.scope === "config" ? null : accts, user.id, now()); } catch (e) { return deny(res, "restore failed: " + e.message, 400); }
     await migrateMembers();
     audit(user.id, "restore", "*", { docs: Object.keys(b.docs).length, accounts: accts ? accts.length : 0 }); broadcast("*"); return send(res, 200, { ok: true });
   }
