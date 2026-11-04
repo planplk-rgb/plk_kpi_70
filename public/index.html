@@ -271,7 +271,14 @@ function hasOwn(k){return !kidsOf(k).length||!!k.hasOwn}
 function ownApplicable(k,area){if(!hasOwn(k))return false;if(S.aff==="other"&&!k.affSplit)return false;if(area==="P")return true;return k.level==="district"&&inclDistricts(k).includes(area)}
 function applicable(k,area){return ownApplicable(k,area)||kidsOf(k).some(c=>applicable(c,area))}
 function resKey(kid,area,per,aff){return `${kid}~${area}~${per}~${aff||"moph"}`}
-function recOf(k,area,aff){const key=resKey(k.id,area,S.period,aff);if(S.demoOn)return S.demo&&S.demo.res[key];const r=S.results[key],h=S.hdc[key];const src=(r&&r.src)||(h?"hdc":"manual");
+/* Source configured for an area: the KPI's main source, unless that district is listed as using the other one */
+function areaSrc(k,area){if(!(k.hdc&&k.hdc.on))return "manual";return (k.areaSrc&&k.areaSrc[area])||k.defaultSrc||"manual"}
+/* Runs fn reading only one source (raw values, real data) — used to compare HDC with manual entries */
+function withSrc(src,fn){const so=S.srcOnly,sd=S.demoOn;S.srcOnly=src;S.demoOn=false;try{return fn()}finally{S.srcOnly=so;S.demoOn=sd}}
+function recOf(k,area,aff){const key=resKey(k.id,area,S.period,aff);if(S.demoOn)return S.demo&&S.demo.res[key];const r=S.results[key],h=S.hdc[key];
+  if(S.srcOnly){const x=S.srcOnly==="hdc"?h:r;return hasNum(k,x)?{a:x.a,b:x.b,p:x.p,value:x.value,pass:x.pass,asOf:x.asOf,src:S.srcOnly}:null}
+  // the source picked on the entry page wins, otherwise the source configured for the area
+  const src=(r&&r.src)||areaSrc(k,area);
   if(src==="hdc"){if(!h)return r&&r.forcePass?{forcePass:true,note:r.note,src:"hdc",asOf:r.asOf}:null;return {...h,forcePass:!!(r&&r.forcePass),note:r?r.note:"",src:"hdc",asOf:h.asOf}}
   return r?{...r,src:"manual"}:null}
 function combineRec(k,r1,r2){const ok=[r1,r2].filter(r=>hasData(k,r));if(ok.length<2)return ok[0]||null;const nums=ok.filter(r=>hasNum(k,r));
@@ -474,10 +481,10 @@ function renderDashboard(){const app=$("#app");
     ${PT.rate!=null?`<div class="rk-key"><i></i>ภาพรวมจังหวัด <b class="num">${fmtN(PT.rate,1)}%</b></div>`:""}${rankChart(rk,PT)}
     <p class="note" style="margin:10px 0 0">ร้อยละ = ผ่าน ÷ ตัวชี้วัดที่ประเมินแล้วของอำเภอนั้น · กดแถวเพื่อดูทั้งหน้าเป็นของอำเภอนั้น · อำเภอเมืองพิษณุโลกเป็นศูนย์รับส่งต่อ ตัวชี้วัดด้านอัตราตายควรตีความร่วมกับ case-mix</p></div>
     <div class="panel"><h2>ตารางเปรียบเทียบ<small>${esc(periodName())}</small></h2><div class="scroll">${cmpTable(rk,PT)}</div></div></section>`;
-  // matrix: every area on the provincial view, otherwise the province and the selected district
+  // matrix: the province, the selected district and the districts being compared
   const mx=[];for(const k of topItems()){if(S.exF!=="all"&&k.exc!==S.exF)continue;if(!matchType(k))continue;mx.push([k,0]);for(const c of kidsOf(k))if(matchType(c))mx.push([c,1])}
-  const va=viewAreas();
-  h+=`<section class="panel"><h2>สถานะรายตัวชี้วัด × พื้นที่<small>${esc(periodName())}${area==="P"?"":" · "+esc(areaName(area))+" เทียบภาพรวมจังหวัด"}</small></h2><div class="scroll" style="max-height:560px"><table class="mx"><thead><tr><th class="name">ตัวชี้วัด</th>${va.map(a=>`<th>${a.id==="P"?"จังหวัด":esc(a.name.replace("พิษณุโลก",""))}</th>`).join("")}</tr></thead><tbody>
+  const va=viewAreas(),vn=viewNote();
+  h+=`<section class="panel"><h2>สถานะรายตัวชี้วัด × พื้นที่<small>${esc(periodName())}${vn?" · "+esc(vn):""}</small></h2><div class="scroll" style="max-height:560px"><table class="mx"><thead><tr><th class="name">ตัวชี้วัด</th>${va.map(a=>`<th>${a.id==="P"?"จังหวัด":esc(a.name.replace("พิษณุโลก",""))}</th>`).join("")}</tr></thead><tbody>
     ${mx.map(([k,lv])=>`<tr><td class="name" title="${esc(k.name)}" style="${lv?"padding-left:22px":""}"><span class="code">${esc(k.code)}</span>${esc(k.name)}</td>${va.map(a=>{const ev=evalItem(k,a.id);if(ev.status==="na")return `<td class="c"><span class="cell s-na">·</span></td>`;
       const lbl=ev.status==="forced"&&ev.value==null?"ผ่าน*":ev.value!=null?shortValue(k,ev.value)+(ev.status==="forced"?"*":""):(ev.derived&&ev.summary?ev.summary.replace("ผ่าน ",""):(isPend(ev.status)?"รอ":ST[ev.status].t));
       return `<td class="c"><button class="cell s-${ST[ev.status].c}" data-open="${esc(k.id)}" title="${esc(areaName(a.id))}: ${esc(ST[ev.status].t)}${(()=>{const g=gapInfo(k,ev);return g?" · "+esc(g.text):""})()}">${esc(lbl)}</button></td>`}).join("")}</tr>`).join("")}
@@ -506,8 +513,10 @@ function renderDashboard(){const app=$("#app");
   const q=$("#q");q.oninput=()=>{S.q=q.value;const pos=q.selectionStart;render();const n=$("#q");n.focus();n.setSelectionRange(pos,pos)}}
 /* Districts in the ranking: all of them (or the ones picked) on the provincial view; the selected district plus the ones picked otherwise */
 function cmpIds(){const b=S.cmp.filter(d=>DIST_IDS.includes(d));return S.area==="P"?(b.length?b:DIST_IDS.slice()):[S.area,...b.filter(d=>d!==S.area)]}
-/* Areas shown wherever the page lists areas side by side: all on the provincial view, otherwise the province and the selected district */
-function viewAreas(){return S.area==="P"?AREAS:AREAS.filter(a=>a.id==="P"||a.id===S.area)}
+/* Areas shown wherever the page lists areas side by side: the province, the selected district, then the districts being compared */
+function viewAreas(){const ids=cmpIds();return [AREAS[0],...AREAS.filter(a=>a.id!=="P"&&a.id===S.area),...AREAS.filter(a=>a.id!=="P"&&a.id!==S.area&&ids.includes(a.id))]}
+function viewNote(){const others=cmpIds().filter(d=>d!==S.area);const some=others.length<DIST_IDS.length-(S.area==="P"?0:1);const names=others.map(areaName).join(", ");
+  return S.area==="P"?(some?`เปรียบเทียบ ${names}`:""):`${areaName(S.area)} เทียบภาพรวมจังหวัด${others.length?` และ ${some?names:"ทุกอำเภอ"}`:""}`}
 function ranked(ids){return ids.map(id=>({a:AREAS.find(x=>x.id===id),t:tally(countedItems(id),id)})).sort((x,y)=>(y.t.rate??-1)-(x.t.rate??-1)||DIST_IDS.indexOf(x.a.id)-DIST_IDS.indexOf(y.a.id))}
 function cmpBar(){const inArea=S.area!=="P",b=S.cmp;const allOn=inArea?DIST_IDS.every(d=>d===S.area||b.includes(d)):!b.length;
   return `<div class="filters"><span class="meta">เปรียบเทียบ</span><button class="fchip" data-cmpall aria-pressed="${allOn}">${inArea?"เทียบทุกอำเภอ":"ทุกอำเภอ"}</button>${DISTRICTS.map(d=>{const on=d.id===S.area||b.includes(d.id);
@@ -570,19 +579,44 @@ function openDetail(id){const k=S.byId[id];if(!k)return;S.detailId=id;const ks=k
     <dt>สูตรคำนวณ</dt><dd>${hasOwn(k)?`${esc(FORMULAS[k.formula]?.t||"")} · ${esc(FORMULAS[k.formula]?.f(k)||"")}`:"ประเมินจากตัวย่อย"}${k.aLabel?`<div class="meta">A = ${esc(k.aLabel)}</div>`:""}${k.bLabel?`<div class="meta">B = ${esc(k.bLabel)}</div>`:""}</dd>
     <dt>เกณฑ์</dt><dd>${critText(k)}</dd>
     ${ks.length?`<dt>เงื่อนไขตัวย่อย</dt><dd>${esc(ruleTxt[k.rule||"all"])} · ${esc(cntTxt[k.countMode||"main"])}</dd>`:""}
-    <dt>หน่วยบริการ</dt><dd>${k.affSplit?"แยกบันทึก ในสังกัด / นอกสังกัด สป.สธ.":"บันทึกรวม (ไม่แยกสังกัด)"}${k.hdc&&k.hdc.on?` · รองรับข้อมูล HDC${k.hdc.report?" ("+esc(k.hdc.report)+")":""}`:""}</dd>
+    <dt>หน่วยบริการ</dt><dd>${k.affSplit?"แยกบันทึก ในสังกัด / นอกสังกัด สป.สธ.":"บันทึกรวม (ไม่แยกสังกัด)"}</dd>
+    ${hasOwn(k)?`<dt>แหล่งข้อมูล</dt><dd>${esc(srcSummary(k))}</dd>`:""}
     <dt>ระดับการประเมิน</dt><dd>${k.level==="district"?`อำเภอ (${inclDistricts(k).length===9?"ทุกอำเภอ":inclDistricts(k).map(areaName).join(", ")}) · ภาพรวมจังหวัด${(k.agg||"pooled")==="pooled"?"คำนวณจากผลรวมของอำเภอ":"กรอกแยก"}`:"จังหวัด"}</dd>
     <dt>ประเภทตัวชี้วัด</dt><dd>${typeLabels(k).map(t=>`<span class="tchip">${esc(t)}</span>`).join(" ")||"—"}</dd>
     <dt>กลุ่มงาน</dt><dd>${esc(k.dept||"—")}</dd>${k.moph?`<dt>หน่วยงานเจ้าภาพส่วนกลาง</dt><dd>${esc(k.moph)}</dd>`:""}
     <dt>ผู้รับผิดชอบ</dt><dd><div class="people">${(k.owners||[]).map(id=>personChip(id)).join("")||'<span class="meta">ยังไม่กำหนด</span>'}</div></dd>
     ${k.template?`<dt>KPI Template</dt><dd><a href="${esc(k.template)}" target="_blank" rel="noopener">เปิดเอกสาร</a></dd>`:""}
     ${k.remark?`<dt>หมายเหตุ</dt><dd>${esc(k.remark)}</dd>`:""}</dl>
-    <h3 style="font-size:16px">ผลรายพื้นที่ · ${esc(periodName())} · ${esc(affName(S.aff))}${S.area!=="P"?` · ${esc(areaName(S.area))} เทียบภาพรวมจังหวัด`:""}${S.demoOn?' <span class="meta">(ข้อมูลตัวอย่าง)</span>':""}</h3>
+    <h3 style="font-size:16px">ผลรายพื้นที่ · ${esc(periodName())} · ${esc(affName(S.aff))}${viewNote()?` · ${esc(viewNote())}`:""}${S.demoOn?' <span class="meta">(ข้อมูลตัวอย่าง)</span>':""}</h3>
     <div class="scroll"><table class="etable"><thead><tr><th>พื้นที่</th><th>ข้อมูล</th><th>ผลงาน</th><th>สถานะ</th><th>ระยะห่างจากเกณฑ์</th><th>ข้อมูล ณ</th><th>หมายเหตุ</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${hasOwn(k)?'<p class="note" style="margin:0">จำนวนที่ต้องเพิ่มหรือเพิ่มได้คำนวณจากตัวหาร (B) ปัจจุบัน หาก B เปลี่ยนในรอบถัดไป จำนวนจะเปลี่ยนตาม</p>':""}
+    ${srcCompareHtml(k)}
     ${ks.length?`<h3 style="font-size:16px">ตัวย่อย</h3><div>${ks.map(c=>`<button class="btn small" style="margin:0 6px 6px 0" data-sub="${esc(c.id)}">${esc(c.code)} ${esc(c.name.slice(0,40))}${c.name.length>40?"…":""}</button>`).join("")}</div>`:""}
     ${parent?`<div><button class="btn small" data-sub="${esc(parent.id)}">กลับไปตัวหลัก ${esc(parent.code)}</button></div>`:""}`,
     d=>d.querySelectorAll("[data-sub]").forEach(b=>b.onclick=()=>openDetail(b.dataset.sub)))}
+
+/* ================= DATA SOURCES: HDC vs manual ================= */
+const SRC_T={hdc:"HIS (HDC)",manual:"บันทึกเอง",mix:"ผสม"};
+function srcSummary(k){if(!(k.hdc&&k.hdc.on))return "บันทึกเองทุกพื้นที่ (PM จังหวัด)";const main=k.defaultSrc||"manual";
+  const exc=AREAS.filter(a=>(k.areaSrc||{})[a.id]&&k.areaSrc[a.id]!==main).map(a=>a.name);
+  return `หลัก: ${SRC_T[main]}${exc.length?` · ใช้${SRC_T[main==="hdc"?"manual":"hdc"]}: ${exc.join(", ")}`:""}${k.hdc.report?` · รายงาน HDC: ${k.hdc.report}`:""}`}
+/* Per area: the HDC-only and manual-only evaluations, the source in use and the differences (manual − HDC). Null when the KPI has no HDC side. */
+function srcCompare(k){if(!hasOwn(k))return null;if(!(k.hdc&&k.hdc.on)&&!Object.values(S.hdc).some(h=>h.kpi===k.id))return null;
+  return viewAreas().filter(a=>ownApplicable(k,a.id)).map(a=>{const H=withSrc("hdc",()=>evalLeaf(k,a.id)),M=withSrc("manual",()=>evalLeaf(k,a.id));const U=withSrc(null,()=>leafInputs(k,a.id));
+    // a pooled province value is only comparable when both sources cover the same number of districts
+    const uneven=!!(H.inp&&M.inp&&H.inp.pooled&&H.inp.reported!==M.inp.reported);const both=!!(H.inp&&M.inp)&&!uneven,d=both&&H.value!=null&&M.value!=null?M.value-H.value:null;const sub=f=>both&&num(H.inp[f])!=null&&num(M.inp[f])!=null?num(M.inp[f])-num(H.inp[f]):null;
+    return {a,H,M,used:U?U.src:null,both,uneven,d,rel:d!=null&&H.value?d/Math.abs(H.value)*100:null,dA:sub("a"),dB:sub("b"),
+      same:k.formula==="qualitative"&&both?H.inp.pass===M.inp.pass:null,stDiff:both&&!isPend(H.status)&&!isPend(M.status)&&isPass(H.status)!==isPass(M.status)}})}
+const sgn=(v,d)=>v==null?"—":v===0?"0":(v>0?"+":"−")+fmtN(Math.abs(v),d);
+function srcCompareHtml(k){const rows=srcCompare(k);if(!rows)return "";const dec=num(k.dec)??2,abDec=["percent","rate","ratio","count"].includes(k.formula)?0:2;
+  const side=(E)=>E.inp?`<b class="num">${esc(E.value!=null?fmtValue(k,E.value):inputsText(k,E.inp))}</b> ${chip(E.status)}<div class="meta">${esc(inputsText(k,E.inp))}${E.inp.pooled?` · ${E.inp.reported}/${E.inp.expected} อำเภอ`:""}${E.inp.asOf?` · ณ ${esc(fmtDay(E.inp.asOf,true))}`:""}</div>`:'<span class="meta">ไม่มีข้อมูล</span>';
+  const diff=r=>!r.both?`<span class="meta">${r.uneven?`จำนวนอำเภอที่มีข้อมูลไม่เท่ากัน (HDC ${r.H.inp.reported} · บันทึกเอง ${r.M.inp.reported}) จึงไม่คำนวณส่วนต่าง`:r.H.inp?"มีเฉพาะ HDC":r.M.inp?"มีเฉพาะบันทึกเอง":"—"}</span>`:
+    (k.formula==="qualitative"?`<b>${r.same?"ตรงกัน":"ต่างกัน"}</b>`:`<b class="num">${sgn(r.d,dec)}</b>${r.rel!=null?` <span class="meta num">(${sgn(r.rel,1)}%)</span>`:""}${r.dA!=null?`<div class="meta num">A ${sgn(r.dA,abDec)}${r.dB!=null?` · B ${sgn(r.dB,abDec)}`:""}</div>`:""}`)+(r.stDiff?' <span class="chip s-near">สถานะต่างกัน</span>':"");
+  const n=rows.filter(r=>r.both).length,nd=rows.filter(r=>r.both&&(k.formula==="qualitative"?!r.same:r.d!==0||r.dA||r.dB)).length,ns=rows.filter(r=>r.stDiff).length;
+  return `<h3 style="font-size:16px">เปรียบเทียบ HIS (HDC) กับบันทึกเอง</h3>
+    <p class="note" style="margin:0">มีข้อมูลทั้งสองแหล่ง ${n} พื้นที่ · ค่าต่างกัน ${nd} · สถานะต่างกัน ${ns}${S.demoOn?" · ตารางนี้ใช้ข้อมูลจริง ไม่ใช่ข้อมูลตัวอย่าง":""}</p>
+    <div class="scroll"><table class="etable"><thead><tr><th>พื้นที่</th><th>แหล่งที่ใช้</th><th>HIS (HDC)</th><th>บันทึกเอง</th><th>ส่วนต่าง (บันทึกเอง − HDC)</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr${r.stDiff?' style="background:var(--near-bg)"':""}><td>${esc(r.a.name)}</td><td>${esc(SRC_T[r.used]||"—")}${areaSrc(k,r.a.id)==="manual"&&(k.hdc&&k.hdc.on)?'<div class="meta">PM จังหวัดบันทึก</div>':""}</td><td>${side(r.H)}</td><td>${side(r.M)}</td><td>${diff(r)}</td></tr>`).join("")}</tbody></table></div>`}
 
 /* ================= RENDER: ENTRY ================= */
 const todayISO=()=>new Date().toLocaleDateString("sv-SE");
@@ -630,7 +664,6 @@ function inputHeads(k){const y=S.settings.year||2570;switch(k.formula){
 function numFields(k){switch(k.formula){case "percent":case "rate":case "ratio":return ["a","b"];case "count":return ["a"];case "change_prev":return ["a","p0"];case "change_avg":return ["a",...Array.from({length:k.years||3},(_,i)=>"p"+i)];case "manual":return ["value"];default:return ["pass"]}}
 function readRow(k,area){const el=f=>document.getElementById(`in-${area}-${f}`);const g=f=>{const e=el(f);return e?e.value:""};
   const r={forcePass:!!(el("force")&&el("force").checked),src:el("src")?el("src").value:"manual"};
-  if(r.src==="hdc")return r;
   r.asOf=g("asof")||($("#eAsOf")&&$("#eAsOf").value)||"";
   if(k.formula==="qualitative"){const v=g("pass");r.pass=v===""?null:v==="1";return r}
   if(k.formula==="manual"){r.value=num(g("value"));return r}
@@ -641,49 +674,49 @@ function fillRow(k,area,r,dis){r=r||{};const p=r.p||[];for(const f of numFields(
 function renderEntryForm(){const pane=$("#entryPane");if(!pane)return;const k=S.byId[S.entrySel];if(!k){pane.innerHTML="";return}S.entryDirty=false;
   const affs=entryAffs(k);if(!affs.includes(S.entryAff))S.entryAff="moph";const aff=S.entryAff;
   const areas=entryAreas(k);const canSave=S.canWrite!==false&&canEnter(k);const hdcOn=!!(k.hdc&&k.hdc.on);
-  const rec=a=>S.results[resKey(k.id,a,S.period,aff)],hd=a=>S.hdc[resKey(k.id,a,S.period,aff)];const srcOf=a=>{const r=rec(a);return (r&&r.src)||(hd(a)?"hdc":(hdcOn?k.defaultSrc||"manual":"manual"))};
+  const rec=a=>S.results[resKey(k.id,a,S.period,aff)],hd=a=>S.hdc[resKey(k.id,a,S.period,aff)];const srcOf=a=>{const r=rec(a);return (r&&r.src)||areaSrc(k,a)};
+  const hdcCell=a=>{const h=hd(a);if(!h)return '<span class="meta">ยังไม่มีข้อมูล HDC</span>';const v=valueOf(k,h);return `${esc(inputsText(k,h))}<div><b>${esc(v!=null?fmtValue(k,v):"—")}</b></div><div class="meta">ณ ${esc(fmtDay(h.asOf,true))}</div>`};
   const crit=withCtx(aff,()=>critText(k));const per=curPeriod();
   pane.innerHTML=`<form id="entryForm" novalidate><div class="meta"><span class="exdot" style="--c:${excOf(k.exc).c}"></span>${esc(excOf(k.exc).name)} · ${k.level==="district"?"ระดับอำเภอ":"ระดับจังหวัด"}${k.dept?" · "+esc(k.dept):""}</div>
     <h2 style="font-size:19px;margin:2px 0 8px"><span class="code">${esc(k.code)}</span>${esc(k.name)}</h2>
     <dl class="dl" style="margin-bottom:12px"><dt>สูตร</dt><dd>${esc(FORMULAS[k.formula]?.f(k)||"")}${k.aLabel?`<div class="meta">A = ${esc(k.aLabel)}</div>`:""}${k.bLabel?`<div class="meta">B = ${esc(k.bLabel)}</div>`:""}</dd><dt>เกณฑ์</dt><dd>${crit}</dd><dt>รอบรายงาน</dt><dd>${esc(periodName())}${per.start?` (ผลงาน ${esc(fmtDay(per.start))} – ${esc(fmtDay(per.end))})`:""}</dd></dl>
     ${affs.length>1?`<div class="subtabs" style="margin-bottom:10px">${affs.map(x=>`<button type="button" data-eaff="${x}" aria-current="${x===aff}">${esc(affName(x))}</button>`).join("")}</div>`:`<p class="note" style="margin:0 0 8px">ตัวชี้วัดนี้บันทึกรวมทุกหน่วยบริการ ไม่แยกสังกัด</p>`}
     <div class="bar" style="margin-bottom:8px"><label>ข้อมูล ณ วันที่ (ใช้กับแถวที่ไม่ได้ระบุ)<input type="date" id="eAsOf" value="${todayISO()}"></label>
-      ${hdcOn?`<button type="button" class="btn small" id="allHdc">ใช้ข้อมูล HDC ทุกแถว</button><button type="button" class="btn small" id="allMan">บันทึกเองทุกแถว</button>`:""}</div>
-    <div class="scroll"><table class="etable"><thead><tr><th>พื้นที่</th>${hdcOn?"<th>ที่มาข้อมูล</th>":""}${inputHeads(k)}<th>ข้อมูล ณ วันที่</th><th>ผลลัพธ์</th><th>สถานะ / ระยะห่างจากเกณฑ์</th><th title="ใช้เมื่อผลคำนวณไม่สะท้อนความจริง เช่น ไม่มีการตาย ต้องระบุเหตุผลในหมายเหตุ">ถือว่าผ่าน</th><th>หมายเหตุ</th></tr></thead><tbody>
-    ${areas.map(a=>{const r=rec(a),h=hd(a),src=srcOf(a),isH=src==="hdc";const shown=isH?h:r;
+      ${hdcOn?`<button type="button" class="btn small" id="allHdc">ใช้ข้อมูล HDC ทุกแถว</button><button type="button" class="btn small" id="allMan">ใช้ค่าบันทึกเองทุกแถว</button>`:""}</div>
+    <div class="scroll"><table class="etable"><thead><tr><th>พื้นที่</th>${hdcOn?"<th>แหล่งที่ใช้</th><th>ข้อมูล HIS (HDC)</th>":""}${inputHeads(k)}<th>ข้อมูล ณ วันที่</th><th>ผลลัพธ์</th><th>สถานะ / ระยะห่างจากเกณฑ์</th><th title="ใช้เมื่อผลคำนวณไม่สะท้อนความจริง เช่น ไม่มีการตาย ต้องระบุเหตุผลในหมายเหตุ">ถือว่าผ่าน</th><th>หมายเหตุ</th></tr></thead><tbody>
+    ${areas.map(a=>{const r=rec(a),h=hd(a),isH=srcOf(a)==="hdc";
       return `<tr data-row="${a}"><td>${esc(areaName(a))}${r&&r.updatedBy?`<div class="meta" data-uid="${esc(r.updatedBy)}">บันทึกโดย <span class="pn">…</span><br>${esc(fmtStamp(r.updatedAt))}</div>`:""}${h?`<div class="meta">HDC นำเข้า ${esc(fmtStamp(h.importedAt))}</div>`:""}</td>
-      ${hdcOn?`<td><select id="in-${a}-src" data-area="${a}" aria-label="ที่มาข้อมูล ${esc(areaName(a))}"><option value="manual" ${!isH?"selected":""}>บันทึกเอง</option><option value="hdc" ${isH?"selected":""}>HDC${h?"":" (ยังไม่มีข้อมูล)"}</option></select></td>`:""}
-      ${inputCells(k,a,shown,isH)}<td><input type="date" id="in-${a}-asof" data-area="${a}" value="${esc((shown&&shown.asOf)||"")}" ${isH?"disabled":""} aria-label="ข้อมูล ณ วันที่ ${esc(areaName(a))}"></td>
+      ${hdcOn?`<td><select id="in-${a}-src" data-area="${a}" aria-label="แหล่งที่ใช้ ${esc(areaName(a))}"><option value="hdc" ${isH?"selected":""}>HIS (HDC)${h?"":" — ยังไม่มีข้อมูล"}</option><option value="manual" ${!isH?"selected":""}>บันทึกเอง</option></select>${areaSrc(k,a)==="manual"?'<div class="meta">PM จังหวัดบันทึก</div>':""}</td><td class="num" style="min-width:130px">${hdcCell(a)}</td>`:""}
+      ${inputCells(k,a,r,false)}<td><input type="date" id="in-${a}-asof" data-area="${a}" value="${esc((r&&r.asOf)||"")}" aria-label="ข้อมูล ณ วันที่ ${esc(areaName(a))}"></td>
       <td class="num" data-out="${a}"></td><td data-st="${a}"></td><td style="text-align:center"><input type="checkbox" id="in-${a}-force" data-area="${a}" ${r&&r.forcePass?"checked":""} aria-label="ถือว่าผ่าน ${esc(areaName(a))}"></td><td><input type="text" id="in-${a}-note" data-area="${a}" value="${esc(r&&r.note||"")}" aria-label="หมายเหตุ ${esc(areaName(a))}"></td></tr>`}).join("")}
-    ${k.level==="district"&&(k.agg||"pooled")==="pooled"?`<tr><td><b>ภาพรวมจังหวัด</b><div class="meta">คำนวณจากผลรวมอำเภอ</div></td><td colspan="${inputHeads(k).split("<th").length-1+(hdcOn?1:0)+1}"></td><td class="num" data-out="P"></td><td data-st="P"></td><td></td><td></td></tr>`:""}
+    ${k.level==="district"&&(k.agg||"pooled")==="pooled"?`<tr><td><b>ภาพรวมจังหวัด</b><div class="meta">คำนวณจากผลรวมอำเภอ</div></td><td colspan="${inputHeads(k).split("<th").length-1+(hdcOn?2:0)+1}"></td><td class="num" data-out="P"></td><td data-st="P"></td><td></td><td></td></tr>`:""}
     </tbody></table></div>
+    ${hdcOn?'<p class="note" style="margin:8px 0 0">“แหล่งที่ใช้” คือค่าที่นำไปคำนวณผล ช่องบันทึกเองกรอกได้เสมอแม้ใช้ HDC อยู่ ระบบเก็บทั้งสองค่าไว้เทียบกันในหน้ารายละเอียดตัวชี้วัด</p>':""}
     <p class="note" style="margin:8px 0 0">วันเวลาที่บันทึกและผู้บันทึกระบบเก็บให้อัตโนมัติ · ช่อง “ข้อมูล ณ วันที่” คือวันที่ของข้อมูลผลงาน เช่น วันที่ดึงรายงาน · ติ๊ก “ถือว่าผ่าน” ได้เมื่อผลคำนวณไม่สะท้อนความจริง เช่น ไม่มีการตาย ต้องระบุเหตุผลในหมายเหตุ และควรกรอก A, B ที่มี (เช่น A = 0)</p>
     <div class="save-row" style="margin-top:12px"><span class="note" id="saveNote">${canSave?"":"บัญชีนี้ไม่มีสิทธิ์บันทึกตัวชี้วัดนี้"}</span><button type="button" class="btn" id="cancelEdit">ยกเลิกการแก้ไข</button><button type="submit" class="btn primary" ${canSave?"":"disabled"}>บันทึก</button></div></form>`;
   const form=$("#entryForm");
   const recalc=()=>{const tmp=Object.assign({},S.results);for(const a of areas)tmp[resKey(k.id,a,S.period,aff)]=readRow(k,a);const orig=S.results;S.results=tmp;
     withCtx(aff,()=>{const outAreas=[...areas];if(k.level==="district"&&(k.agg||"pooled")==="pooled")outAreas.push("P");
       for(const a of outAreas){const ev=evalLeaf(k,a);const o=pane.querySelector(`[data-out="${a}"]`);if(o)o.textContent=ev.value!=null?fmtValue(k,ev.value):"—";const s=pane.querySelector(`[data-st="${a}"]`);if(s)s.innerHTML=chip(ev.status)+gapHtml(k,ev)}});S.results=orig};
-  const setSrc=(a,src)=>{const sel=document.getElementById(`in-${a}-src`);if(sel)sel.value=src;const isH=src==="hdc";const h=hd(a),r=rec(a);
-    fillRow(k,a,isH?h:(r&&r.src!=="hdc"?r:{}),isH);const d=document.getElementById(`in-${a}-asof`);if(d){d.value=isH?(h&&h.asOf||""):(r&&r.src!=="hdc"&&r.asOf||"");d.disabled=isH}};
-  pane.querySelectorAll("[id$='-src']").forEach(sel=>sel.addEventListener("change",()=>setSrc(sel.dataset.area,sel.value)));
+  const setSrc=(a,src)=>{const sel=document.getElementById(`in-${a}-src`);if(sel)sel.value=src};
   if(hdcOn){$("#allHdc").onclick=()=>{areas.forEach(a=>setSrc(a,"hdc"));S.entryDirty=true;recalc()};$("#allMan").onclick=()=>{areas.forEach(a=>setSrc(a,"manual"));S.entryDirty=true;recalc()}}
   pane.querySelectorAll("[data-eaff]").forEach(b=>b.onclick=()=>{if(S.entryDirty)return confirmLeave();S.entryAff=b.dataset.eaff;renderEntryForm()});
   recalc();form.addEventListener("input",()=>{S.entryDirty=true;recalc()});form.addEventListener("change",()=>{S.entryDirty=true;recalc()});
   $("#cancelEdit").onclick=()=>{S.entryDirty=false;renderEntryForm();refreshEntryList()};
   form.onsubmit=async e=>{e.preventDefault();if(!S.db)return;const note=a=>(document.getElementById(`in-${a}-note`)||{}).value||"";
     const miss=areas.filter(a=>{const f=document.getElementById(`in-${a}-force`);return f&&f.checked&&!note(a).trim()});
-    const noDate=areas.filter(a=>{const r=readRow(k,a);return r.src!=="hdc"&&hasNum(k,r)&&!r.asOf});
+    const noDate=areas.filter(a=>{const r=readRow(k,a);return hasNum(k,r)&&!r.asOf});
     areas.forEach(a=>{const n=document.getElementById(`in-${a}-note`);if(n)n.style.borderColor=miss.includes(a)?"var(--fail)":""});
     if(miss.length){$("#saveNote").textContent=`ระบุเหตุผลในหมายเหตุของพื้นที่ที่ติ๊ก “ถือว่าผ่าน”: ${miss.map(areaName).join(", ")}`;document.getElementById(`in-${miss[0]}-note`).focus();return}
     if(noDate.length){$("#saveNote").textContent=`ระบุ “ข้อมูล ณ วันที่”: ${noDate.map(areaName).join(", ")}`;return}
     const btn=form.querySelector("[type=submit]");btn.disabled=true;$("#saveNote").textContent="กำลังบันทึก…";let n=0;
     try{for(const a of areas){const r=readRow(k,a);const nt=note(a);const key=resKey(k.id,a,S.period,aff);const old=S.results[key]||{};
-      const sig=x=>JSON.stringify([x.src||"manual",x.a??null,x.b??null,x.p||null,x.value??null,x.pass??null,x.note||"",!!x.forcePass,x.asOf||""]);
-      if(sig({...r,note:nt})===sig({...old,src:old.src||k.defaultSrc||"manual"}))continue;
-      const empty=r.src!=="hdc"&&!hasData(k,r)&&!nt;
+      const sig=x=>JSON.stringify([x.src||"manual",x.a??null,x.b??null,x.p||null,x.value??null,x.pass??null,x.note||"",!!x.forcePass,hasNum(k,x)?x.asOf||"":""]);
+      if(sig({...r,note:nt})===sig({...old,src:old.src||srcOf(a)}))continue;
+      const empty=!hasData(k,r)&&!nt&&r.src===areaSrc(k,a);
       if(empty&&S.results[key]){await S.db.doc("results/"+key).delete();n++;continue}if(empty)continue;
       const body={kpi:k.id,area:a,period:S.period,aff,year:S.settings.year||2570,...r,note:nt,updatedBy:S.myId,updatedAt:new Date().toISOString()};
-      if(r.src==="hdc"){delete body.asOf}
+      if(!hasNum(k,r))delete body.asOf;
       await S.db.doc("results/"+key).set(body);n++}
       S.entryDirty=false;toast(n?`บันทึกแล้ว ${n} พื้นที่`:"ไม่มีข้อมูลที่เปลี่ยนแปลง");renderEntryForm();refreshEntryList()}
     catch(err){btn.disabled=false;$("#saveNote").textContent=err&&err.code==="invalid_argument"?"บันทึกไม่ได้: บัญชีนี้ไม่มีสิทธิ์บันทึกตัวชี้วัดนี้ ติดต่อผู้ดูแลระบบ":"บันทึกไม่สำเร็จ ลองอีกครั้ง";}};
@@ -879,9 +912,10 @@ function editKpi(id){const k=id?JSON.parse(JSON.stringify(S.byId[id])):{id:null,
     <div class="f full"><span>ประเภทตัวชี้วัด</span><div class="checks">${(S.settings.types||[]).map(t=>`<span style="display:inline-flex;align-items:center;gap:6px"><label><input type="checkbox" class="tChk" value="${esc(t.id)}" ${(k.types||[]).includes(t.id)?"checked":""}> ${esc(t.name)}</label><input type="text" class="tCode" data-t="${esc(t.id)}" value="${esc((k.typeCodes||{})[t.id]||"")}" placeholder="ข้อ" aria-label="ลำดับข้อใน ${esc(t.name)}" style="width:56px;padding:2px 6px"></span>`).join("")||'<span class="meta">เพิ่มประเภทได้ที่ ตั้งค่าปี/รอบ/ประเภท</span>'}</div><span class="help">ช่อง “ข้อ” ใช้ระบุลำดับตัวชี้วัดในชุดนั้น เช่น ตรวจราชการข้อ 7 · ตัวย่อยที่ไม่ได้เลือกประเภทจะใช้ประเภทของตัวหลัก</span></div>
     <fieldset class="f full"><legend>หน่วยบริการและแหล่งข้อมูล</legend><div class="form">
       <label class="f"><span>การบันทึกตามสังกัด</span><select id="kAffSplit">${opt("1",k.affSplit?"1":"0","แยกบันทึก ในสังกัด / นอกสังกัด สป.สธ.")}${opt("0",k.affSplit?"1":"0","บันทึกรวม ไม่แยกสังกัด")}</select><span class="help">แยกสังกัดแล้ว แดชบอร์ดจะกรองดูเฉพาะในสังกัดหรือนอกสังกัดได้</span></label>
-      <label class="f"><span>รองรับข้อมูลจาก HDC</span><select id="kHdc">${opt("1",k.hdc&&k.hdc.on?"1":"0","รองรับ")}${opt("0",k.hdc&&k.hdc.on?"1":"0","ไม่รองรับ (บันทึกเองเท่านั้น)")}</select></label>
-      <label class="f"><span>ชื่อรายงาน/ตาราง HDC</span><input type="text" id="kHdcRep" value="${esc(k.hdc&&k.hdc.report||"")}" placeholder="เช่น ชื่อรายงานในเมนู HDC"></label>
-      <label class="f"><span>แหล่งข้อมูลเริ่มต้นในหน้าบันทึกผล</span><select id="kSrc">${opt("manual",k.defaultSrc||"manual","บันทึกเอง")}${opt("hdc",k.defaultSrc||"manual","ใช้ข้อมูล HDC")}</select><span class="help">พื้นที่ที่มีข้อมูล HDC และยังไม่เคยบันทึกเอง จะใช้ข้อมูล HDC อัตโนมัติ ผู้รับผิดชอบเปลี่ยนรายพื้นที่ได้</span></label></div></fieldset>
+      <label class="f"><span>เชื่อมข้อมูล HIS (HDC)</span><select id="kHdc">${opt("1",k.hdc&&k.hdc.on?"1":"0","เชื่อมได้ (นำเข้าจาก HDC)")}${opt("0",k.hdc&&k.hdc.on?"1":"0","เชื่อมไม่ได้ (PM จังหวัดบันทึกเองทุกพื้นที่)")}</select></label>
+      <label class="f" id="hdcRepBox"><span>ชื่อรายงาน/ตาราง HDC</span><input type="text" id="kHdcRep" value="${esc(k.hdc&&k.hdc.report||"")}" placeholder="เช่น ชื่อรายงานในเมนู HDC"></label>
+      <label class="f" id="srcBox"><span>แหล่งข้อมูลหลัก</span><select id="kSrc">${opt("hdc",k.defaultSrc||"manual","HIS (HDC)")}${opt("manual",k.defaultSrc||"manual","บันทึกเอง (PM จังหวัด)")}</select><span class="help">ผู้บันทึกเปลี่ยนแหล่งรายพื้นที่ได้ในหน้าบันทึกผล และบันทึกค่าเองไว้เทียบกับ HDC ได้เสมอ</span></label>
+      <div class="f full" id="srcAreaBox"><span id="srcAreaLbl"></span><div class="checks">${[...DISTRICTS,AREAS[0]].map(a=>`<label><input type="checkbox" class="sChk" value="${a.id}" ${(k.areaSrc||{})[a.id]&&k.areaSrc[a.id]!==(k.defaultSrc||"manual")?"checked":""}> ${esc(a.name)}</label>`).join("")}</div><span class="help">ภาพรวมจังหวัดใช้เมื่อตัวชี้วัดระดับจังหวัด หรือกรอกผลจังหวัดแยก</span></div></div></fieldset>
     <label class="f"><span>กลุ่มงาน</span><input type="text" id="kDept" value="${esc(k.dept||"")}" list="deptList"><datalist id="deptList">${(S.settings.depts||DEPTS).map(d=>`<option value="${esc(d)}">`).join("")}</datalist><span class="help">ผู้มีสิทธิ์ของกลุ่มงานนี้บันทึกผลตัวชี้วัดนี้ได้</span></label>
     <label class="f"><span>หน่วยงานเจ้าภาพส่วนกลาง</span><input type="text" id="kMoph" value="${esc(k.moph||"")}" placeholder="เช่น กรมอนามัย"></label>
     <label class="f"><span>ลิงก์ KPI Template</span><input type="url" id="kTpl" value="${esc(k.template||"")}" placeholder="https://"></label>
@@ -891,7 +925,9 @@ function editKpi(id){const k=id?JSON.parse(JSON.stringify(S.byId[id])):{id:null,
   </form>`,d=>{
     const sync=()=>{const f=$("#kFormula").value;$("#multBox").hidden=f!=="rate";$("#yearsBox").hidden=f!=="change_avg";
       const isParent=id&&kidsOf({id}).length;$("#parentBox").hidden=!isParent;
-      const lv=$("#kLevel").value;$("#distBox").hidden=lv!=="district";$("#aggBox").hidden=lv!=="district"};
+      const lv=$("#kLevel").value;$("#distBox").hidden=lv!=="district";$("#aggBox").hidden=lv!=="district";
+      const on=$("#kHdc").value==="1";$("#hdcRepBox").hidden=$("#srcBox").hidden=$("#srcAreaBox").hidden=!on;
+      $("#srcAreaLbl").textContent=$("#kSrc").value==="hdc"?"พื้นที่ที่เชื่อม HIS ไม่ได้ (PM จังหวัดบันทึกเองแทน)":"พื้นที่ที่ใช้ข้อมูล HIS (HDC) แทน"};
     d.querySelectorAll("select").forEach(s=>s.addEventListener("change",sync));sync();
     $("#dAll").onchange=e=>d.querySelectorAll(".dChk").forEach(c=>c.checked=e.target.checked);
     d.querySelectorAll(".dChk").forEach(c=>c.onchange=()=>{$("#dAll").checked=[...d.querySelectorAll(".dChk")].every(x=>x.checked)});
@@ -911,7 +947,8 @@ function editKpi(id){const k=id?JSON.parse(JSON.stringify(S.byId[id])):{id:null,
       const o={code,name,exc:$("#kExc").value,plan:$("#kPlan").value.trim(),project:$("#kProject").value.trim(),parent:parent||null,order:num($("#kOrder").value)??num(code)??999,
         formula:$("#kFormula").value,mult:num($("#kMult").value)||100000,years:Math.max(1,num($("#kYears").value)||3),aLabel:$("#kA").value.trim(),aUnit:$("#kUnit").value.trim(),bLabel:$("#kB").value.trim(),
         cond:$("#kCond").value,target:num($("#kTarget").value),targetText:$("#kTText").value.trim(),watchPct:num($("#kWatch").value),nearPct:num($("#kNear").value),dec:num($("#kDec").value)??2,
-        level:$("#kLevel").value,districts:dsel.length===9?"all":dsel,agg:$("#kAgg").value,dept:$("#kDept").value.trim(),affSplit:$("#kAffSplit").value==="1",hdc:{on:$("#kHdc").value==="1",report:$("#kHdcRep").value.trim()},defaultSrc:$("#kSrc").value,template:$("#kTpl").value.trim(),remark:$("#kRemark").value.trim(),types:[...d.querySelectorAll(".tChk")].filter(c=>c.checked).map(c=>c.value),typeCodes:Object.fromEntries([...d.querySelectorAll(".tCode")].map(c=>[c.dataset.t,c.value.trim()]).filter(([t,v])=>v&&[...d.querySelectorAll(".tChk")].some(x=>x.checked&&x.value===t))),moph:$("#kMoph").value.trim(),
+        level:$("#kLevel").value,districts:dsel.length===9?"all":dsel,agg:$("#kAgg").value,dept:$("#kDept").value.trim(),affSplit:$("#kAffSplit").value==="1",hdc:{on:$("#kHdc").value==="1",report:$("#kHdcRep").value.trim()},defaultSrc:$("#kSrc").value,
+        areaSrc:$("#kHdc").value==="1"?Object.fromEntries([...d.querySelectorAll(".sChk")].filter(c=>c.checked).map(c=>[c.value,$("#kSrc").value==="hdc"?"manual":"hdc"])):{},template:$("#kTpl").value.trim(),remark:$("#kRemark").value.trim(),types:[...d.querySelectorAll(".tChk")].filter(c=>c.checked).map(c=>c.value),typeCodes:Object.fromEntries([...d.querySelectorAll(".tCode")].map(c=>[c.dataset.t,c.value.trim()]).filter(([t,v])=>v&&[...d.querySelectorAll(".tChk")].some(x=>x.checked&&x.value===t))),moph:$("#kMoph").value.trim(),
         owners:[...owners],countMode:$("#kCount").value,rule:$("#kRule").value,minPass:Math.max(1,num($("#kMin").value)||1),hasOwn:$("#kHasOwn").value==="1"};
       let docId=id;if(!docId){docId="k"+code.replace(/[^0-9A-Za-z]+/g,"_");let i=2;while(S.byId[docId])docId="k"+code.replace(/[^0-9A-Za-z]+/g,"_")+"_"+(i++)}
       try{await S.db.doc("kpis/"+docId).set(o);toast("บันทึกตัวชี้วัดแล้ว");closeDrawer()}catch(err){$("#kMsg").textContent=err&&err.code==="invalid_argument"?"บันทึกไม่ได้: ต้องเป็นผู้ดูแลระบบ":"บันทึกไม่สำเร็จ ลองอีกครั้ง"}}})}
@@ -946,7 +983,10 @@ function buildTables(scope){
     return {title:`${k.code} ${k.name}`,file:`PLK-KPI_ตัวชี้วัด-${k.code}_${periodName()}`,tables:[
       {name:"ข้อมูลตัวชี้วัด",head:["รายการ","รายละเอียด"],rows:[["Excellence",excOf(k.exc).name],["แผนงาน",k.plan||""],["โครงการ",k.project||""],["สูตรคำนวณ",hasOwn(k)?`${FORMULAS[k.formula]?.t||""} · ${FORMULAS[k.formula]?.f(k)||""}`:"ประเมินจากตัวย่อย"],["A",k.aLabel||""],["B",k.bLabel||""],["เกณฑ์",plain(critText(k))],["ระดับการประเมิน",k.level==="district"?"อำเภอ":"จังหวัด"],["ประเภท",typeLabels(k).join(", ")],["กลุ่มงาน",k.dept||""],["หน่วยงานเจ้าภาพส่วนกลาง",k.moph||""]]},
       {name:"ผลรายพื้นที่",head:["พื้นที่","ข้อมูล","ผลงาน","สถานะ","ระยะห่างจากเกณฑ์","หมายเหตุ"],wide:true,rows:viewAreas().filter(a=>applicable(k,a.id)).map(a=>{const ev=evalItem(k,a.id);const r=!S.demoOn&&S.results[resKey(k.id,a.id,S.period)];const g=gapInfo(k,ev);
-        return [a.name,hasOwn(k)?inputsText(k,ev.inp):(ev.summary||""),ev.value!=null?fmtValue(k,ev.value):"",{st:ev.status},g?g.text:"",(r&&r.forcePass?"ระบุผ่าน: ":"")+(r&&r.note||"")]})}]}}
+        return [a.name,hasOwn(k)?inputsText(k,ev.inp):(ev.summary||""),ev.value!=null?fmtValue(k,ev.value):"",{st:ev.status},g?g.text:"",(r&&r.forcePass?"ระบุผ่าน: ":"")+(r&&r.note||"")]})},
+      ...(()=>{const cr=srcCompare(k);if(!cr)return [];const dec=num(k.dec)??2;const v=E=>E.inp?(E.value!=null?fmtValue(k,E.value):inputsText(k,E.inp)):"";
+        return [{name:"เปรียบเทียบ HDC กับบันทึกเอง",head:["พื้นที่","แหล่งที่ใช้","HDC ข้อมูล","HDC ผลลัพธ์","บันทึกเอง ข้อมูล","บันทึกเอง ผลลัพธ์","ส่วนต่างผลลัพธ์ (บันทึกเอง − HDC)","ส่วนต่าง (%)","สถานะต่างกัน"],wide:true,
+          rows:cr.map(r=>[r.a.name,SRC_T[r.used]||"",r.H.inp?inputsText(k,r.H.inp):"",v(r.H),r.M.inp?inputsText(k,r.M.inp):"",v(r.M),r.d!=null?sgn(r.d,dec):(k.formula==="qualitative"&&r.both?(r.same?"ตรงกัน":"ต่างกัน"):""),r.rel!=null?sgn(r.rel,1):"",r.stDiff?"ใช่":""])}]})()]}}
   if(scope==="entry"){const k=S.byId[S.entrySel];if(!k)return null;const aff=S.entryAff||"moph";
     const ih=plain(inputHeads(k).replace(/<\/th>/g,"|")).split("|").map(s=>s.trim()).filter(Boolean);
     const rows=withCtx(aff,()=>entryAreas(k).map(a=>{const r=recOf(k,a,aff)||{};const ev=evalLeaf(k,a);const g=gapInfo(k,ev);const p=r.p||[];
