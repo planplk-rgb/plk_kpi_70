@@ -142,7 +142,49 @@ docker compose -f docker-compose.sqlite.yml up -d --build
 npm start
 ```
 
-ให้ทำงานตลอดเวลาด้วย systemd หรือ pm2
+ให้ทำงานตลอดเวลาด้วย systemd หรือ pm2 (Linux) หรือ Task Scheduler (Windows ด้านล่าง)
+
+### ให้ทำงานตลอดเวลาบน Windows (Task Scheduler)
+
+ทั้งสองแบบใช้ชื่อ task เดียวกัน (`PLK KPI 2570`) ระบบทำงานเบื้องหลังโดยไม่มีหน้าต่าง ไม่มีเวลาหมดอายุ และเขียน log ที่ `data\server.log` แก้ `$dir` ให้ตรงกับโฟลเดอร์โปรแกรมก่อนรัน
+
+**แบบที่ 1: เริ่มเมื่อผู้ใช้ล็อกอิน (ไม่ต้องใช้สิทธิ์ administrator)** ใช้บนเครื่องทดสอบ ระบบหยุดเมื่อออกจากระบบหรือปิดเครื่อง และเริ่มใหม่เมื่อล็อกอิน เปิด PowerShell ธรรมดาแล้วรัน
+
+```powershell
+$dir = "D:\Project AI\KPI"
+$me  = "$env:USERDOMAIN\$env:USERNAME"
+$action    = New-ScheduledTaskAction -Execute "conhost.exe" -Argument '--headless cmd.exe /c node --disable-warning=ExperimentalWarning server\server.js >> data\server.log 2>&1' -WorkingDirectory $dir
+$trigger   = New-ScheduledTaskTrigger -AtLogOn -User $me
+$settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+$principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
+New-Item -ItemType Directory -Force "$dir\data" | Out-Null
+Register-ScheduledTask -TaskName "PLK KPI 2570" -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force
+Start-ScheduledTask -TaskName "PLK KPI 2570"
+```
+
+**แบบที่ 2: เริ่มเองหลังเปิดเครื่อง 1 นาที ไม่ต้องล็อกอิน (ต้องใช้ PowerShell แบบ Run as administrator)** แนะนำสำหรับเซิร์ฟเวอร์จริง ทำงานในบัญชี SYSTEM และรอ MySQL 1 นาทีหลังเปิดเครื่อง
+
+```powershell
+$dir  = "D:\Project AI\KPI"
+$node = (Get-Command node).Source
+$action    = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c `"`"$node`" --disable-warning=ExperimentalWarning server\server.js >> data\server.log 2>&1`"" -WorkingDirectory $dir
+$trigger   = New-ScheduledTaskTrigger -AtStartup; $trigger.Delay = "PT1M"
+$settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+$principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+New-Item -ItemType Directory -Force "$dir\data" | Out-Null
+Register-ScheduledTask -TaskName "PLK KPI 2570" -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force
+Start-ScheduledTask -TaskName "PLK KPI 2570"
+```
+
+**หลังแก้ไฟล์ใน `server\` หรือ `.env` ต้องเริ่มระบบใหม่** (แบบที่ 2 ต้องใช้ PowerShell แบบ administrator) คำสั่ง `Stop-ScheduledTask` อย่างเดียวไม่หยุด node ที่ยังถือพอร์ตอยู่ จึงต้องหยุด node บนพอร์ต 8090 ด้วย ส่วนไฟล์ใน `public\` มีผลทันทีเมื่อรีเฟรชหน้าเว็บ
+
+```powershell
+Stop-ScheduledTask -TaskName "PLK KPI 2570"; Get-NetTCPConnection -LocalPort 8090 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }; Start-ScheduledTask -TaskName "PLK KPI 2570"
+```
+
+- เครื่องอื่นในเครือข่ายเข้าได้เมื่อเปิดไฟร์วอลล์ (PowerShell แบบ administrator): `New-NetFirewallRule -DisplayName "PLK KPI 2570 (TCP 8090)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8090`
+- เลิกใช้: `Unregister-ScheduledTask -TaskName "PLK KPI 2570" -Confirm:$false` แล้วหยุด node บนพอร์ต 8090 ด้วยคำสั่งในบรรทัด restart ด้านบน
+- ขณะ task ทำงาน `npm start` บนพอร์ตเดียวกันจะขึ้น `EADDRINUSE` เพราะพอร์ตถูกใช้อยู่แล้ว
 
 ### ค่าตั้งค่า (environment variables)
 
